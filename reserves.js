@@ -182,3 +182,13 @@ function vResultat() {
 
 pinta();
 carrega();
+
+// Versió nova de la pàgina: es torna a carregar sola si no s'està fent cap reserva
+if ('serviceWorker' in navigator) {
+  const teniaVersio = !!navigator.serviceWorker.controller;
+  let nova = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (teniaVersio) nova = true; });
+  setInterval(() => {
+    if (nova && !Object.keys(R.triat).length && !$('#overlay').innerHTML && !R.enviant && !R.resultat) location.reload();
+  }, 2000);
+}

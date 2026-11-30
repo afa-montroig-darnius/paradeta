@@ -891,3 +891,17 @@ if (S.clau) sincronitza();
 setInterval(() => { if (document.visibilityState === 'visible') sincronitza(); }, 30000);
 window.addEventListener('online', sincronitza);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronitza(); });
+
+// ---------- Versió nova de l'app ----------
+// Quan es publica una versió nova, el mòbil se la baixa de fons. Llavors l'app es torna a carregar sola,
+// però només quan no molesta: sense res a la cistella, sense cap finestra oberta i sense res per enviar.
+if ('serviceWorker' in navigator) {
+  const teniaVersio = !!navigator.serviceWorker.controller; // la primera vegada no cal tornar a carregar
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (teniaVersio) S.versioNova = true; });
+  const busca = () => navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') busca(); });
+  setInterval(busca, 15 * 60000); // si l'app es queda oberta tota la paradeta
+  setInterval(() => {
+    if (S.versioNova && !Object.keys(S.cistella).length && !$('#overlay').innerHTML && !sincronitzant && !S.cua.length) location.reload();
+  }, 2000);
+}
