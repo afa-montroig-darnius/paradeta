@@ -25,6 +25,8 @@
     d['Productes'].forEach(function (f) { f[7] = quantitats[f[2]] || 10; });
     [['Llibre d\'exemple 1', 18.95, 3], ['Llibre d\'exemple 2', 14.9, 2], ['Llibre d\'exemple 3', 22, 3], ['Llibre d\'exemple 4', 9.9, 4]]
       .forEach(function (b) { d['Productes'].push(['', 'Nadal 2026', b[0], 'Llibres', 'Llibreria', b[1], '', b[2]]); });
+    // pastissos: sense preu, es posa en vendre'ls
+    d['Productes'].push(['', 'Nadal 2026', 'Pastís', 'Pastissos', '', '', 0, '']);
     return d;
   }
   var fulls = carrega();

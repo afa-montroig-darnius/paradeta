@@ -163,12 +163,15 @@ var Nucli = (function () {
         id = 'P' + m.uuid().slice(0, 8);
         m.escriure(FULLS.productes, i, 0, id);
       }
-      var preu = cents(f[5]) || 0, pv = prov[txt(f[4])], cost = cents(f[6]);
-      if (cost == null && pv && pv.descompte != null) cost = Math.round(preu * (1 - pv.descompte / 100));
+      // Sense preu de venda = preu lliure (p. ex. pastissos): el preu es posa en el moment de vendre
+      var preu = cents(f[5]), lliure = preu == null, pv = prov[txt(f[4])], cost = cents(f[6]);
+      if (lliure) preu = 0;
+      else if (cost == null && pv && pv.descompte != null) cost = Math.round(preu * (1 - pv.descompte / 100));
       var o = {
         id: id, nom: txt(f[2]), categoria: txt(f[3]) || 'Altres', proveidor: txt(f[4]),
         preu: preu, inicial: Math.round(num(f[7]) || 0)
       };
+      if (lliure) o.lliure = true;
       if (admin) o.cost = cost;
       if (siNo(f[8])) o.amagat = true;
       prods.push(o);
@@ -312,7 +315,7 @@ var Nucli = (function () {
     if (!paradetes(m).some(function (x) { return x.nom === par; })) return { ok: false, error: 'No trobo la paradeta' };
     if (!cat) return { ok: false, error: 'Falta el nom de la categoria' };
     if (!txt(pr.nom)) return { ok: false, error: 'Falta el nom del primer producte' };
-    if (!(pr.preu > 0)) return { ok: false, error: 'Falta el preu del primer producte' };
+    if (!(pr.preu > 0) && !pr.lliure) return { ok: false, error: 'Falta el preu del primer producte' };
     if (filesCategoria(m, par, cat).length) return { ok: false, error: 'Ja hi ha una categoria amb aquest nom' };
     var prov = txt(p.proveidor);
     if (prov) {
@@ -328,7 +331,7 @@ var Nucli = (function () {
       }
     }
     var inicial = Math.max(0, Math.round(num(pr.inicial) || 0));
-    m.afegir(FULLS.productes, [['P' + m.uuid().slice(0, 8), par, txt(pr.nom), cat, prov, euros(pr.preu),
+    m.afegir(FULLS.productes, [['P' + m.uuid().slice(0, 8), par, txt(pr.nom), cat, prov, pr.lliure ? '' : euros(pr.preu),
       pr.cost == null ? '' : euros(pr.cost), inicial, '']]);
     return { ok: true };
   }
@@ -359,7 +362,7 @@ var Nucli = (function () {
     return {
       ok: true,
       paradetes: paradetes(m).filter(function (x) { return x.reserves; }).map(function (x) {
-        var prods = productesDe(m, x.nom, false, nl).filter(function (p) { return !p.amagat; });
+        var prods = productesDe(m, x.nom, false, nl).filter(function (p) { return !p.amagat && !p.lliure; });
         var ex = existencies(prods, movimentsDe(m, x.nom), reservesDe(m, x.nom));
         return {
           nom: x.nom, data: x.data,
@@ -409,7 +412,7 @@ var Nucli = (function () {
     });
     var ids = Object.keys(q);
     if (!ids.length) return { ok: false, error: 'No has triat res.' };
-    var prods = productesDe(m, par, false).filter(function (pr) { return !pr.amagat; }), per = {}, total = 0, unitats = 0;
+    var prods = productesDe(m, par, false).filter(function (pr) { return !pr.amagat && !pr.lliure; }), per = {}, total = 0, unitats = 0;
     prods.forEach(function (pr) { per[pr.id] = pr; });
     var ex = existencies(prods, movs, reservesDe(m, par));
     for (var i = 0; i < ids.length; i++) {

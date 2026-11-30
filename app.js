@@ -51,6 +51,10 @@ const S = {
 if (!S.dispositiu) { S.dispositiu = 'M' + Math.random().toString(36).slice(2, 7); LS.set('dispositiu', S.dispositiu); }
 if (S.paradeta) S.dades = LS.get('cache.' + S.paradeta, null);
 
+// La cistella guarda {clau: quantitat}. La clau és l'id del producte o, si és de preu lliure, «id@preu en cèntims».
+const prodDe = k => k.split('@')[0];
+const preuDe = (k, p) => k.indexOf('@') >= 0 ? Number(k.split('@')[1]) : p.preu;
+
 // ---------- Comunicació amb el full ----------
 async function crida(p) {
   const cos = Object.assign({ clau: S.admin || S.clau }, p);
@@ -149,8 +153,11 @@ function model() {
     v.total += m.import || 0;
   });
   vendes.sort(perData);
-  const venutsParada = {};
-  vendes.filter(v => !v.anulada).forEach(v => v.linies.forEach(l => { venutsParada[l.producte] = (venutsParada[l.producte] || 0) + l.quantitat; }));
+  const venutsParada = {}, ingresParada = {};
+  vendes.filter(v => !v.anulada).forEach(v => v.linies.forEach(l => {
+    venutsParada[l.producte] = (venutsParada[l.producte] || 0) + l.quantitat;
+    ingresParada[l.producte] = (ingresParada[l.producte] || 0) + (l.import || 0);
+  }));
 
   const sortides = {}, retorns = {}, diners = [];
   let retornat = false;
@@ -176,6 +183,8 @@ function model() {
     p.venutsFora = retornat ? so - re : 0;
     p.queda = p.inicial - sp - so + re;
     p.venuts = sp + p.venutsFora;
+    // el que s'ha cobrat de veritat (amb preu lliure, cada unitat pot tenir un preu diferent)
+    p.ingres = (ingresParada[p.id] || 0) + p.venutsFora * p.preu;
   });
   const categories = [];
   productes.forEach(p => { if (!categories.includes(p.categoria)) categories.push(p.categoria); });
@@ -200,7 +209,7 @@ function liquidacions(M) {
   const g = {};
   M.productes.forEach(p => {
     const k = p.proveidor || 'Sense proveïdor';
-    const x = g[k] || (g[k] = { nom: k, pagar: 0, faltenCost: 0, tornar: 0, retorna: M.provs[k] ? M.provs[k].retorna : true });
+    const x = g[k] || (g[k] = { nom: k, pagar: 0, faltenCost: 0, tornar: 0, retorna: M.provs[k] ? M.provs[k].retorna : !!p.proveidor });
     if (p.venuts) { if (p.cost == null) x.faltenCost++; else x.pagar += p.venuts * p.cost; }
     x.tornar += Math.max(0, p.queda);
   });
@@ -396,34 +405,62 @@ function vVenda(M) {
     ? `<div class="seg">${M.visibles.map((c, i) => `<button class="${S.tab === c ? 'on' : ''}" onclick="S.tab=this.dataset.c;render()" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>`
     : '';
   h += '<div class="grid">' + llista.map(p => {
-    const dins = S.cistella[p.id] || 0, res = Math.max(0, p.reservat - (enCurs[p.id] || 0)), q = p.queda - dins - res;
+    const dins = suma(Object.keys(S.cistella).filter(k => prodDe(k) === p.id).map(k => S.cistella[k]));
+    const res = Math.max(0, p.reservat - (enCurs[p.id] || 0)), q = p.queda - dins - res;
+    // preu lliure sense quantitat inicial: no es porta el compte de les que queden
+    const estoc = p.lliure && !p.inicial
+      ? `<span class="s num">${p.venuts ? `${p.venuts} venut${p.venuts > 1 ? 's' : ''}` : '&nbsp;'}</span>`
+      : `<span class="s num ${q <= 1 ? 'low' : ''}">${q < 0 ? `Estoc ${q}` : `Queden ${q}`}${res ? ` · ${res} reservat${res > 1 ? 's' : ''}` : ''}${p.alFora ? ` · ${p.alFora} ${esc(M.fora || 'fora')}` : ''}</span>`;
     return `<button class="tile ${dins ? 'on' : ''}" onclick="afegeix('${p.id}')">${dins ? `<span class="badge num">${dins}</span>` : ''}
       <span class="rj" style="background:var(--cat-${ci})">${iconaCategoria(p.categoria)}</span>
-      <span class="n">${esc(p.nom)}</span><span class="p num">${eur(p.preu)}</span>
-      <span class="s num ${q <= 1 ? 'low' : ''}">${q < 0 ? `Estoc ${q}` : `Queden ${q}`}${res ? ` · ${res} reservat${res > 1 ? 's' : ''}` : ''}${p.alFora ? ` · ${p.alFora} ${esc(M.fora || 'fora')}` : ''}</span></button>`;
+      <span class="n">${esc(p.nom)}</span><span class="p num">${p.lliure ? 'Preu lliure' : eur(p.preu)}</span>
+      ${estoc}</button>`;
   }).join('');
   const esLlibre = /llibre/i.test(S.tab);
   h += `<button class="tile add" onclick="nouProducte()">+ ${esLlibre ? 'Llibre' : 'Afegir'}<span class="muted">no és a la llista</span></button></div>`;
   return h;
 }
-function afegeix(id) { S.cistella[id] = (S.cistella[id] || 0) + 1; render(); }
+function afegeix(id) {
+  const p = model().productes.find(x => x.id === id);
+  if (p && p.lliure) return preuLliure(id);
+  S.cistella[id] = (S.cistella[id] || 0) + 1; render();
+}
+// Producte de preu lliure: es demana el preu cada vegada
+function preuLliure(id) {
+  const p = model().productes.find(x => x.id === id);
+  sheet(`<h2>${esc(p.nom)}</h2><p class="muted" style="margin-bottom:12px">Té preu lliure: posa el que val.</p>
+    <form onsubmit="event.preventDefault();desaPreuLliure('${id}')">
+      <label class="micro" for="pl">Preu</label><input type="text" id="pl" inputmode="decimal" placeholder="p. ex. 12,00" autocomplete="off">
+      <div class="err" id="plerr"></div>
+      <div class="row"><button type="button" class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri">Afegir a la cistella</button></div>
+    </form>`);
+  $('#pl').focus();
+}
+function desaPreuLliure(id) {
+  const c = parseEur($('#pl').value);
+  if (!(c > 0)) { $('#plerr').textContent = 'Posa el preu, p. ex. 12 o 12,50'; return; }
+  if (c > 100000) { $('#plerr').textContent = 'Aquest preu és massa alt'; return; }
+  const k = id + '@' + c;
+  S.cistella[k] = (S.cistella[k] || 0) + 1;
+  tanca(); render();
+}
 function canviaQ(id, d) {
   S.cistella[id] = (S.cistella[id] || 0) + d;
   if (S.cistella[id] <= 0) delete S.cistella[id];
   if (!Object.keys(S.cistella).length) { S.cistellaOberta = false; S.reserva = null; }
   render();
 }
-function totalCistella(M) { return suma(Object.entries(S.cistella).map(([k, q]) => { const p = M.productes.find(x => x.id === k); return p ? p.preu * q : 0; })); }
+function totalCistella(M) { return suma(Object.entries(S.cistella).map(([k, q]) => { const p = M.productes.find(x => x.id === prodDe(k)); return p ? preuDe(k, p) * q : 0; })); }
 function pintaCistella(M) {
   const el = $('#cartbar');
-  if (M) Object.keys(S.cistella).forEach(k => { if (!M.productes.some(p => p.id === k)) delete S.cistella[k]; });
+  if (M) Object.keys(S.cistella).forEach(k => { if (!M.productes.some(p => p.id === prodDe(k))) delete S.cistella[k]; });
   const ids = Object.keys(S.cistella);
   if (!ids.length) S.reserva = null;
   if (!M || S.vista !== 'venda' || !ids.length) { el.innerHTML = ''; return; }
   const n = suma(ids.map(k => S.cistella[k]));
   const rc = S.reserva && M.reserves.find(r => r.ref === S.reserva);
   el.innerHTML = `<div class="wrap"><div class="hero cart">
-    ${S.cistellaOberta ? `<div class="lines">${ids.map(k => { const p = M.productes.find(x => x.id === k); return `<div class="line"><span class="nm">${esc(p.nom)}<br><span class="muted num">${eur(p.preu)} c/u</span></span><div class="step"><button onclick="canviaQ('${k}',-1)">−</button><span class="num">${S.cistella[k]}</span><button onclick="canviaQ('${k}',1)">+</button></div></div>`; }).join('')}
+    ${S.cistellaOberta ? `<div class="lines">${ids.map(k => { const p = M.productes.find(x => x.id === prodDe(k)); return `<div class="line"><span class="nm">${esc(p.nom)}<br><span class="muted num">${eur(preuDe(k, p))} c/u</span></span><div class="step"><button onclick="canviaQ('${k}',-1)">−</button><span class="num">${S.cistella[k]}</span><button onclick="canviaQ('${k}',1)">+</button></div></div>`; }).join('')}
       <button class="clear" onclick="S.cistella={};S.cistellaOberta=false;S.reserva=null;render()">Buidar cistella</button></div>` : ''}
     <div class="foot"><div class="sum" onclick="S.cistellaOberta=!S.cistellaOberta;render()"><div class="micro">${rc ? `Reserva ${rc.num} · ${esc(rc.nom)} · ` : ''}${n} article${n > 1 ? 's' : ''} · ${S.cistellaOberta ? 'amagar' : 'veure'}</div><div class="big num">${eur(totalCistella(M))}</div></div>
     <button class="btn go" onclick="obreCobrar()">Cobrar</button></div></div></div>`;
@@ -456,7 +493,7 @@ function actualitzaCanvi() {
 }
 function confirmaVenda() {
   const M = model();
-  const linies = Object.entries(S.cistella).map(([id, q]) => { const p = M.productes.find(x => x.id === id); return { producte: id, nom: p.nom, quantitat: q, preu: p.preu }; });
+  const linies = Object.entries(S.cistella).map(([k, q]) => { const p = M.productes.find(x => x.id === prodDe(k)); return { producte: p.id, nom: p.nom, quantitat: q, preu: preuDe(k, p) }; });
   if (!linies.length) return tanca();
   const ref = S.reserva;
   S.cistella = {}; S.cistellaOberta = false; S.reserva = null;
@@ -559,7 +596,7 @@ function sortida() { tmp = {}; pintaSortida(); }
 function pintaSortida() {
   const M = model();
   sheet(`<h2>${esc(M.fora)} s'endu…</h2><div class="panel">
-    ${alfa(M.productes.filter(p => !M.amagades.includes(p.categoria))).map(p => `<div class="line"><span class="nm">${esc(p.nom)}<br><span class="muted num">A la parada: ${p.queda}</span></span>
+    ${alfa(M.productes.filter(p => !M.amagades.includes(p.categoria) && !p.lliure)).map(p => `<div class="line"><span class="nm">${esc(p.nom)}<br><span class="muted num">A la parada: ${p.queda}</span></span>
       <div class="step"><button onclick="tmp['${p.id}']=Math.max(0,(tmp['${p.id}']||0)-1);pintaSortida()">−</button><span class="num">${tmp[p.id] || 0}</span><button onclick="tmp['${p.id}']=(tmp['${p.id}']||0)+1;pintaSortida()">+</button></div></div>`).join('')}</div>
     <div class="row" style="margin-top:14px"><button class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri" onclick="desaSortida()">Confirmar sortida</button></div>`);
 }
@@ -627,7 +664,7 @@ function vResum(M) {
   if (M.fora) h += vFora(M);
 
   if (admin) {
-    const ingres = suma(M.productes.map(p => p.venuts * p.preu));
+    const ingres = suma(M.productes.map(p => p.ingres));
     const ambCost = M.productes.filter(p => p.venuts && p.cost != null);
     const falten = M.productes.filter(p => p.venuts && p.cost == null).length;
     const cost = suma(ambCost.map(p => p.venuts * p.cost));
@@ -657,7 +694,8 @@ function vResum(M) {
   M.categories.forEach(c => {
     const ambRes = M.reserves.length > 0;
     h += `<div class="label">${esc(c)}${M.amagades.includes(c) ? ' · amagada' : ''}</div><div class="panel"><table><tr><th>Producte</th><th>Inicial</th><th>Venut</th>${M.fora ? `<th>${esc(M.fora)}</th>` : ''}${ambRes ? '<th>Reserv.</th>' : ''}<th>Queda</th></tr>
-      ${alfa(M.productes.filter(p => p.categoria === c)).map(p => `<tr><td>${esc(p.nom)}</td><td>${p.inicial}</td><td>${p.venuts}</td>${M.fora ? `<td>${p.alFora || ''}</td>` : ''}${ambRes ? `<td>${p.reservat || ''}</td>` : ''}<td class="${p.queda < 0 ? 'neg' : ''}">${p.queda}</td></tr>`).join('')}</table></div>`;
+      ${alfa(M.productes.filter(p => p.categoria === c)).map(p => { const sense = p.lliure && !p.inicial; // preu lliure sense quantitat: no es compten les que queden
+        return `<tr><td>${esc(p.nom)}</td><td>${sense ? '—' : p.inicial}</td><td>${p.venuts}</td>${M.fora ? `<td>${p.alFora || ''}</td>` : ''}${ambRes ? `<td>${p.reservat || ''}</td>` : ''}<td class="${p.queda < 0 && !sense ? 'neg' : ''}">${sense ? '—' : p.queda}</td></tr>`; }).join('')}</table></div>`;
   });
 
   h += `<div class="label">Sessió</div><div class="panel">
@@ -797,7 +835,8 @@ function novaCategoria() {
       <label class="chk"><input type="checkbox" id="cpr" checked> El que sobra es torna al proveïdor</label></div>
     <div class="label" style="margin-top:16px">Primer producte</div>
     <label class="micro" for="cpn1">Nom</label><input type="text" id="cpn1">
-    <label class="micro" for="cpp">Preu de venda</label><input type="text" id="cpp" inputmode="decimal" placeholder="p. ex. 24,90">
+    <label class="chk"><input type="checkbox" id="cpl" onchange="$('#cppw').hidden=this.checked"> Preu lliure (es posa en el moment de vendre, p. ex. pastissos)</label>
+    <div id="cppw"><label class="micro" for="cpp">Preu de venda</label><input type="text" id="cpp" inputmode="decimal" placeholder="p. ex. 24,90"></div>
     <label class="micro" for="cpc">Preu de cost (si el deixes buit, es calcula amb el descompte)</label><input type="text" id="cpc" inputmode="decimal">
     <label class="micro" for="cpq">Quantitat</label><input type="text" id="cpq" inputmode="numeric" placeholder="p. ex. 3">
     <div class="err" id="cerr"></div>
@@ -806,14 +845,15 @@ function novaCategoria() {
   $('#cn').focus();
 }
 function creaCategoria() {
-  const categoria = $('#cn').value.trim(), nom = $('#cpn1').value.trim(), preu = parseEur($('#cpp').value), cost = parseEur($('#cpc').value);
+  const lliure = $('#cpl').checked;
+  const categoria = $('#cn').value.trim(), nom = $('#cpn1').value.trim(), preu = lliure ? null : parseEur($('#cpp').value), cost = parseEur($('#cpc').value);
   const sel = $('#cp').value, proveidor = sel === '+' ? $('#cpx').value.trim() : sel;
   const inicial = parseInt($('#cpq').value, 10) || 0;
   if (!categoria) { $('#cerr').textContent = 'Falta el nom de la categoria'; return; }
   if (sel === '+' && !proveidor) { $('#cerr').textContent = 'Falta el nom del proveïdor'; return; }
-  if (!nom || !preu) { $('#cerr').textContent = 'Falta el nom o el preu del primer producte'; return; }
+  if (!nom || (!preu && !lliure)) { $('#cerr').textContent = 'Falta el nom o el preu del primer producte'; return; }
   const descompte = sel === '+' ? $('#cpd').value.trim().replace('%', '') : '';
-  accioAdmin({ accio: 'novaCategoria', categoria, proveidor, retorna: sel === '+' && $('#cpr').checked, descompte, producte: { nom, preu, cost, inicial } }, '#cerr', `Categoria «${categoria}» creada`)
+  accioAdmin({ accio: 'novaCategoria', categoria, proveidor, retorna: sel === '+' && $('#cpr').checked, descompte, producte: { nom, preu, cost, inicial, lliure } }, '#cerr', `Categoria «${categoria}» creada`)
     .then(r => { if (r) { S.tab = categoria; } });
 }
 
@@ -823,8 +863,8 @@ function descarrega() {
   const n = euroText;
   const files = [['Paradeta', S.paradeta], [],
     ['Producte', 'Categoria', 'Proveïdor', 'Preu', 'Cost', 'Inicial', 'Venut a la parada', 'Venut fora', 'Queda', 'Reservat per recollir', 'Import venut', 'Cost del venut']];
-  alfa(M.productes).forEach(p => files.push([p.nom, p.categoria, p.proveidor, n(p.preu), n(p.cost), p.inicial, p.venutsParada, p.venutsFora, p.queda, p.reservat,
-    n(p.venuts * p.preu), p.cost == null ? '' : n(p.venuts * p.cost)]));
+  alfa(M.productes).forEach(p => files.push([p.nom, p.categoria, p.proveidor, p.lliure ? 'Lliure' : n(p.preu), n(p.cost), p.inicial, p.venutsParada, p.venutsFora, p.queda, p.reservat,
+    n(p.ingres), p.cost == null ? '' : n(p.venuts * p.cost)]));
   files.push([], ['Caixa'], ['Canvi inicial', n(M.canvi)], ['Vendes a la parada', n(M.totalVendes)]);
   if (M.fora) files.push([`Diners ${de(M.fora)}`, n(M.totalDiners)], [`Pendent ${de(M.fora)}`, n(M.retornat ? M.foraDeu - M.totalDiners : 0)]);
   files.push(['Hi hauria d\'haver', n((M.canvi || 0) + M.totalVendes + M.totalDiners)]);
