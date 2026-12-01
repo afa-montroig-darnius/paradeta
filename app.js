@@ -396,19 +396,36 @@ function vVenda(M) {
   if (!M.productes.length) return `<div class="panel empty"><b>Encara no hi ha productes</b><p class="muted">Afegeix-los a la pestanya «Productes» del full de Google, amb el nom d'aquesta paradeta a la columna «Paradeta».</p></div>`;
   if (!M.visibles.length) return `<div class="panel empty"><b>Totes les categories estan amagades</b><p class="muted">Es tornen a mostrar des de Resum › Categories, amb la contrasenya d'administració.</p></div>`;
   if (!M.visibles.includes(S.tab)) S.tab = M.visibles[0];
-  const ci = M.categories.indexOf(S.tab) % 4;
-  const llista = alfa(M.productes.filter(p => p.categoria === S.tab));
-  // les unitats de la reserva que s'està cobrant ja són a la cistella: no es compten dues vegades
-  const enCurs = {};
-  const rc = S.reserva && M.reserves.find(r => r.ref === S.reserva);
-  if (rc) rc.linies.forEach(l => { enCurs[l.producte] = (enCurs[l.producte] || 0) + l.quantitat; });
   let h = M.reserves.length
     ? `<button class="resbar" onclick="reservesSheet()"><span><b>Reserves</b> <span class="muted">· ${M.resPendents.length ? `${M.resPendents.length} per recollir` : 'totes recollides'}</span></span>${ICONES.avall}</button>`
     : '';
   h += M.visibles.length > 1
     ? `<div class="seg">${M.visibles.map((c, i) => `<button class="${S.tab === c ? 'on' : ''}" onclick="S.tab=this.dataset.c;render()" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>`
     : '';
+  // Cercador: busca a totes les categories que es venen (sense accents ni majúscules)
+  h += `<div class="cerca"><input type="search" id="cv" placeholder="Cerca un producte" autocomplete="off" value="${esc(S.cerca || '')}" oninput="S.cerca=this.value;pintaGraella()">${S.cerca ? '<button class="x" aria-label="Esborrar la cerca" onclick="S.cerca=\'\';render()">×</button>' : ''}</div>`;
+  return h + `<div id="graella">${graella(M)}</div>`;
+}
+function pintaGraella() {
+  const M = model(), el = $('#graella');
+  if (!M || !el) return;
+  el.innerHTML = graella(M);
+  const x = document.querySelector('.cerca .x');
+  if (!S.cerca && x) x.remove();
+  if (S.cerca && !x) $('.cerca').insertAdjacentHTML('beforeend', '<button class="x" aria-label="Esborrar la cerca" onclick="S.cerca=\'\';render()">×</button>');
+}
+function graella(M) {
+  const q = normal((S.cerca || '').trim());
+  const llista = q
+    ? alfa(M.productes.filter(p => !M.amagades.includes(p.categoria) && !p.amagat && normal(p.nom).includes(q)))
+    : alfa(M.productes.filter(p => p.categoria === S.tab));
+  // les unitats de la reserva que s'està cobrant ja són a la cistella: no es compten dues vegades
+  const enCurs = {};
+  const rc = S.reserva && M.reserves.find(r => r.ref === S.reserva);
+  if (rc) rc.linies.forEach(l => { enCurs[l.producte] = (enCurs[l.producte] || 0) + l.quantitat; });
+  let h = q && !llista.length ? `<p class="muted" style="margin:4px 0 12px">Cap producte amb «${esc(S.cerca.trim())}».</p>` : '';
   h += '<div class="grid">' + llista.map(p => {
+    const ci = M.categories.indexOf(p.categoria) % 4;
     const dins = suma(Object.keys(S.cistella).filter(k => prodDe(k) === p.id).map(k => S.cistella[k]));
     const res = Math.max(0, p.reservat - (enCurs[p.id] || 0)), q = p.queda - dins - res;
     // preu lliure sense quantitat inicial: no es porta el compte de les que queden
@@ -417,10 +434,10 @@ function vVenda(M) {
       : `<span class="s num ${q <= 1 ? 'low' : ''}">${q < 0 ? `Estoc ${q}` : `Queden ${q}`}${res ? ` · ${res} reservat${res > 1 ? 's' : ''}` : ''}${p.alFora ? ` · ${p.alFora} ${esc(M.fora || 'fora')}` : ''}</span>`;
     return `<button class="tile ${dins ? 'on' : ''}" onclick="afegeix('${p.id}')">${dins ? `<span class="badge num">${dins}</span>` : ''}
       <span class="rj" style="background:var(--cat-${ci})">${iconaCategoria(p.categoria)}</span>
-      <span class="n">${esc(p.nom)}</span><span class="p num">${p.lliure ? 'Preu lliure' : eur(p.preu)}</span>
+      <span class="n">${esc(p.nom)}</span>${q && M.visibles.length > 1 ? `<span class="s">${esc(p.categoria)}</span>` : ''}<span class="p num">${p.lliure ? 'Preu lliure' : eur(p.preu)}</span>
       ${estoc}</button>`;
   }).join('');
-  const esLlibre = /llibre/i.test(S.tab);
+  const esLlibre = !q && /llibre/i.test(S.tab);
   h += `<button class="tile add" onclick="nouProducte()">+ ${esLlibre ? 'Llibre' : 'Afegir'}<span class="muted">no és a la llista</span></button></div>`;
   return h;
 }
@@ -743,8 +760,25 @@ function reservesSheet() {
   sheet(`<h2>Reserves</h2>
     <input type="search" id="rq" placeholder="Busca per nom, número o telèfon" oninput="cercaRes=this.value;pintaLlistaRes()">
     <div id="rl"></div>
-    <div class="row" style="margin-top:6px"><button class="btn sec" onclick="tanca()">Tancar</button></div>`);
+    <div class="row" style="margin-top:6px"><button class="btn sec" onclick="tanca()">Tancar</button>${model().resPendents.length ? '<button class="btn sec" onclick="preparaSheet()">Què cal preparar</button>' : ''}</div>`);
   pintaLlistaRes();
+}
+// Tot el que s'ha reservat i encara no s'ha recollit, sumat per producte: per separar-ho abans d'obrir
+function preparaSheet() {
+  const M = model(), per = {};
+  M.resPendents.forEach(r => r.linies.forEach(l => {
+    const x = per[l.producte] || (per[l.producte] = { nom: l.nom, q: 0, reserves: [] });
+    x.q += l.quantitat;
+    x.reserves.push(r.num);
+  }));
+  const cat = id => { const p = M.productes.find(x => x.id === id); return p ? p.categoria : 'Altres'; };
+  const cats = M.categories.filter(c => Object.keys(per).some(id => cat(id) === c));
+  if (Object.keys(per).some(id => !M.categories.includes(cat(id)))) cats.push('Altres');
+  const unitats = suma(Object.values(per).map(x => x.q));
+  sheet(`<h2>Què cal preparar</h2><p class="muted" style="margin-bottom:12px">${M.resPendents.length} ${M.resPendents.length === 1 ? 'reserva' : 'reserves'} per recollir · ${unitats} unitat${unitats === 1 ? '' : 's'}</p>
+    ${cats.map(c => `<div class="label">${esc(c)}</div><div class="panel">${alfa(Object.entries(per).filter(([id]) => cat(id) === c).map(([, x]) => x))
+      .map(x => `<div class="r"><span>${esc(x.nom)}<br><span class="muted num">Reserves ${x.reserves.sort((a, b) => a - b).join(', ')}</span></span><span class="v num">${x.q}</span></div>`).join('')}</div>`).join('')}
+    <div class="row" style="margin-top:14px"><button class="btn sec" onclick="reservesSheet()">Enrere</button></div>`);
 }
 function pintaLlistaRes() {
   const M = model(), el = $('#rl');
