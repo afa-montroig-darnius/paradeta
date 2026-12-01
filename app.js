@@ -613,13 +613,31 @@ function vFora(M) {
   return `<div class="label">${nom} · venda fora de la parada</div><div class="panel"><div class="r"><b>${nom}</b>${chip}</div>${cos}</div>`;
 }
 let tmp = {};
-function sortida() { tmp = {}; pintaSortida(); }
+// Què s'endu el que ven fora: amb cercador, perquè la llista és llarga. Els triats surten sempre a dalt.
+let cercaSortida = '';
+function sortida() { tmp = {}; cercaSortida = ''; pintaSortida(); }
 function pintaSortida() {
   const M = model();
-  sheet(`<h2>${esc(M.fora)} s'endu…</h2><div class="panel">
-    ${alfa(M.productes.filter(p => !M.amagades.includes(p.categoria) && !p.lliure)).map(p => `<div class="line"><span class="nm">${esc(p.nom)}<br><span class="muted num">A la parada: ${p.queda}</span></span>
-      <div class="step"><button onclick="tmp['${p.id}']=Math.max(0,(tmp['${p.id}']||0)-1);pintaSortida()">−</button><span class="num">${tmp[p.id] || 0}</span><button onclick="tmp['${p.id}']=(tmp['${p.id}']||0)+1;pintaSortida()">+</button></div></div>`).join('')}</div>
-    <div class="row" style="margin-top:14px"><button class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri" onclick="desaSortida()">Confirmar sortida</button></div>`);
+  sheet(`<h2>${esc(M.fora)} s'endu…</h2>
+    <div class="cerca"><input type="search" id="sq" placeholder="Cerca un producte" autocomplete="off" oninput="cercaSortida=this.value;pintaLlistaSortida()"></div>
+    <div id="sl"></div>
+    <div class="row" style="margin-top:14px"><button class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri" id="sok" onclick="desaSortida()">Confirmar sortida</button></div>`);
+  pintaLlistaSortida();
+}
+function canviaSortida(id, d) { tmp[id] = Math.max(0, (tmp[id] || 0) + d); pintaLlistaSortida(); }
+function pintaLlistaSortida() {
+  const M = model(), el = $('#sl');
+  if (!M || !el) return;
+  const q = normal(cercaSortida.trim());
+  const tots = alfa(M.productes.filter(p => !M.amagades.includes(p.categoria) && !p.lliure));
+  const triats = tots.filter(p => tmp[p.id] > 0);
+  const resta = tots.filter(p => !(tmp[p.id] > 0) && (!q || normal(p.nom).includes(q)));
+  const linia = p => `<div class="line"><span class="nm">${esc(p.nom)}<br><span class="muted num">A la parada: ${p.queda}</span></span>
+      <div class="step"><button onclick="canviaSortida('${p.id}',-1)">−</button><span class="num">${tmp[p.id] || 0}</span><button onclick="canviaSortida('${p.id}',1)">+</button></div></div>`;
+  const n = suma(triats.map(p => tmp[p.id]));
+  el.innerHTML = (triats.length ? `<div class="label">S'endu ${n} unitat${n === 1 ? '' : 's'}</div><div class="panel">${triats.map(linia).join('')}</div>` : '')
+    + (resta.length ? `${triats.length ? '<div class="label">Afegir-ne més</div>' : ''}<div class="panel">${resta.map(linia).join('')}</div>`
+      : q ? `<p class="muted" style="margin:4px 0">Cap producte amb «${esc(cercaSortida.trim())}».</p>` : '');
 }
 function desaSortida() {
   const M = model();
