@@ -22,6 +22,9 @@ const alfa = arr => [...arr].sort((a, b) => a.nom.localeCompare(b.nom, 'ca', { s
 const perData = (a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 const nouId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const euroText = c => c == null ? '' : (c / 100).toFixed(2).replace('.', ',');
+// Les categories, en l'ordre de config.js (les altres, al final i en l'ordre del full)
+const ordenaCategories = cs => { const o = (window.ORDRE_CATEGORIES || []).map(c => c.toLowerCase()), pos = c => { const i = o.indexOf(c.toLowerCase()); return i < 0 ? 999 : i; }; const ini = cs.slice(); return cs.sort((a, b) => pos(a) - pos(b) || ini.indexOf(a) - ini.indexOf(b)); };
+const alWebApp = (M, c) => !((M.d.paradeta && M.d.paradeta.senseWeb) || []).some(x => x.toLowerCase() === c.toLowerCase());
 const de = nom => (/^[aeiouàèéíòóúh]/i.test(nom) ? "d'" : 'de ') + nom; // «d'Alan», «de Joan»
 
 const LS = {
@@ -188,6 +191,7 @@ function model() {
   });
   const categories = [];
   productes.forEach(p => { if (!categories.includes(p.categoria)) categories.push(p.categoria); });
+  ordenaCategories(categories);
   // una categoria és amagada si tots els seus productes ho són
   const amagades = categories.filter(c => productes.filter(p => p.categoria === c).every(p => p.amagat));
   const visibles = categories.filter(c => !amagades.includes(c));
@@ -687,7 +691,7 @@ function vResum(M) {
       <div class="btns"><button class="btn sec" onclick="obreReserves(${!obertes})">${obertes ? 'Tancar-les' : 'Obrir-les'}</button>${obertes ? '<button class="btn sec" onclick="comparteixEnllac()">Compartir l\'enllaç</button>' : ''}</div></div>`;
     h += `<div class="label">Categories</div><div class="panel">
       ${M.categories.map(c => { const n = M.productes.filter(p => p.categoria === c).length; return `<button class="pick r" onclick="categoriaSheet(this.dataset.c)" data-c="${esc(c)}">
-        <span><b>${esc(c)}</b><br><span class="muted">${n} producte${n === 1 ? '' : 's'}</span></span>${M.amagades.includes(c) ? '<span class="chip grey">Amagada</span>' : '<span class="chip green">A la venda</span>'}</button>`; }).join('')}
+        <span><b>${esc(c)}</b><br><span class="muted">${n} producte${n === 1 ? '' : 's'}${alWebApp(M, c) ? '' : ' · no surt al web'}</span></span>${M.amagades.includes(c) ? '<span class="chip grey">Amagada</span>' : '<span class="chip green">A la venda</span>'}</button>`; }).join('')}
       <div class="btns"><button class="btn sec" onclick="novaCategoria()">+ Nova categoria</button></div></div>`;
   }
 
@@ -805,16 +809,22 @@ function categoriaSheet(c) {
   const M = model();
   const ps = alfa(M.productes.filter(p => p.categoria === c)), amagada = M.amagades.includes(c);
   const usada = ps.some(p => M.ambMoviments.has(p.id));
+  const web = alWebApp(M, c), reservable = ps.some(p => !p.lliure);
   tmp = { cat: c };
   sheet(`<h2>${esc(c)}</h2><p class="muted" style="margin-bottom:12px">${ps.length} producte${ps.length === 1 ? '' : 's'}: ${ps.slice(0, 6).map(p => esc(p.nom)).join(', ')}${ps.length > 6 ? '…' : ''}</p>
     <div class="panel"><div class="r"><span>${amagada ? 'Ara no surt a la pantalla de venda.' : 'Surt a la pantalla de venda.'}</span></div>
       <div class="btns"><button class="btn sec" onclick="amagaCategoria(${!amagada})">${amagada ? 'Tornar-la a mostrar' : 'Amagar-la'}</button></div></div>
+    <div class="panel" style="margin-top:12px"><div class="r"><span>${!reservable ? 'No surt al web de reserves: els seus productes tenen preu lliure.' : web ? 'Surt al web de reserves.' : 'No surt al web de reserves (a la venda hi continua).'}</span></div>
+      ${reservable ? `<div class="btns"><button class="btn sec" onclick="webCategoria(${!web})">${web ? 'Treure-la del web' : 'Posar-la al web'}</button></div>` : ''}</div>
     <div class="panel" style="margin-top:12px">${usada
       ? `<div class="r"><span class="muted">No es pot esborrar perquè ja s'hi ha venut o mogut algun producte. Si l'amagues, deixa de sortir a la venda però continua comptant a la caixa, al resum i a l'Excel.</span></div>`
       : `<div class="r"><span>Esborrar la categoria i els seus productes, també del full de Google.</span></div>
         <div class="btns"><button class="btn sec danger" onclick="esborraCategoria()">Esborrar</button></div>`}</div>
     <div class="err" id="cerr"></div>
     <div class="row" style="margin-top:14px"><button class="btn sec" onclick="tanca()">Tancar</button></div>`);
+}
+function webCategoria(alWeb) {
+  accioAdmin({ accio: 'webCategoria', categoria: tmp.cat, alWeb }, '#cerr', alWeb ? 'Ara surt al web de reserves' : 'Ja no surt al web de reserves');
 }
 function amagaCategoria(amagar) {
   accioAdmin({ accio: 'amagaCategoria', categoria: tmp.cat, amagar }, '#cerr', amagar ? 'Categoria amagada' : 'Categoria a la venda');

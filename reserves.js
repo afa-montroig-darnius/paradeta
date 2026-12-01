@@ -57,6 +57,7 @@ async function carrega(silenci) {
 }
 
 const par = () => R.paradetes.find(x => x.nom === R.par);
+const ordenaCategories = cs => { const o = (window.ORDRE_CATEGORIES || []).map(c => c.toLowerCase()), pos = c => { const i = o.indexOf(c.toLowerCase()); return i < 0 ? 999 : i; }; const ini = cs.slice(); return cs.sort((a, b) => pos(a) - pos(b) || ini.indexOf(a) - ini.indexOf(b)); };
 const triats = () => { const P = par(); return P ? P.productes.filter(p => R.triat[p.id]) : []; };
 const total = () => triats().reduce((s, p) => s + p.preu * R.triat[p.id], 0);
 const unitats = () => triats().reduce((s, p) => s + R.triat[p.id], 0);
@@ -87,8 +88,15 @@ function vProductes() {
   if (fetes.length) h += `<div class="notice ok">Ja tens ${fetes.length === 1 ? 'la reserva' : 'les reserves'} ${fetes.map(x => 'núm. ' + x.numero).join(', ')}.</div>`;
   const cats = [];
   P.productes.forEach(p => { if (!cats.includes(p.categoria)) cats.push(p.categoria); });
-  cats.forEach(c => {
-    h += `<div class="label">${esc(c)}</div><div class="panel">${alfa(P.productes.filter(p => p.categoria === c)).map(p => {
+  ordenaCategories(cats);
+  // una pestanya per categoria (si n'hi ha més d'una); el que s'ha triat a les altres es manté
+  if (!cats.includes(R.cat)) R.cat = cats[0];
+  if (cats.length > 1) {
+    h += `<div class="seg">${cats.map(c => { const n = P.productes.filter(p => p.categoria === c).reduce((s, p) => s + (R.triat[p.id] || 0), 0);
+      return `<button class="${c === R.cat ? 'on' : ''}" data-c="${esc(c)}" onclick="R.cat=this.dataset.c;pinta()">${esc(c)}${n ? ` · ${n}` : ''}</button>`; }).join('')}</div>`;
+  }
+  [R.cat].forEach(c => {
+    h += `${cats.length > 1 ? '' : `<div class="label">${esc(c)}</div>`}<div class="panel">${alfa(P.productes.filter(p => p.categoria === c)).map(p => {
       const n = R.triat[p.id] || 0, esgotat = p.queden <= 0;
       return `<div class="line ${esgotat ? 'off' : ''}"><span class="nm"><b>${esc(p.nom)}</b><br><span class="muted num">${eur(p.preu)} · ${esgotat ? 'Esgotat' : `Queden ${p.queden}`}</span></span>
         ${esgotat ? '' : `<div class="step"><button aria-label="Treure un" data-id="${esc(p.id)}" onclick="canvia(this.dataset.id,-1)" ${n ? '' : 'disabled'}>−</button><span class="num">${n}</span><button aria-label="Afegir un" data-id="${esc(p.id)}" onclick="canvia(this.dataset.id,1)" ${n >= p.queden ? 'disabled' : ''}>+</button></div>`}</div>`;

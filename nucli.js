@@ -22,7 +22,7 @@ var Nucli = (function () {
 
   var CAPS = {
     'Configuració': ['Clau', 'Valor'],
-    'Paradetes': ['Nom', 'Data', 'Ven fora', 'Reserves obertes'],
+    'Paradetes': ['Nom', 'Data', 'Ven fora', 'Reserves obertes', 'Categories que no surten al web'],
     'Proveïdors': ['Nom', 'Descompte %', 'Es retorna'],
     'Productes': ['Id', 'Paradeta', 'Nom', 'Categoria', 'Proveïdor', 'Preu venda', 'Preu cost', 'Quantitat inicial', 'Amagat'],
     'Moviments': ['Operació', 'Paradeta', 'Data i hora', 'Tipus', 'Id producte', 'Producte', 'Quantitat', 'Preu', 'Import', 'Referència', 'Dispositiu'],
@@ -95,7 +95,14 @@ var Nucli = (function () {
   function paradetes(m) {
     return m.llegir(FULLS.paradetes)
       .filter(function (r) { return txt(r[0]); })
-      .map(function (r) { return { nom: txt(r[0]), data: iso(r[1]), fora: txt(r[2]), reserves: siNo(r[3]) }; });
+      .map(function (r) { return { nom: txt(r[0]), data: iso(r[1]), fora: txt(r[2]), reserves: siNo(r[3]), senseWeb: llistaCats(r[4]) }; });
+  }
+  // «Llibres, Pastissos» → ['Llibres', 'Pastissos']
+  function llistaCats(v) { return txt(v).split(/[,;]/).map(function (x) { return x.trim(); }).filter(Boolean); }
+  // Si els productes d'aquesta categoria surten al web de reserves d'aquesta paradeta
+  function alWeb(par, cat) {
+    var c = txt(cat).toLowerCase();
+    return !(par.senseWeb || []).some(function (x) { return x.toLowerCase() === c; });
   }
 
   function proveidors(m) {
@@ -362,7 +369,7 @@ var Nucli = (function () {
     return {
       ok: true,
       paradetes: paradetes(m).filter(function (x) { return x.reserves; }).map(function (x) {
-        var prods = productesDe(m, x.nom, false, nl).filter(function (p) { return !p.amagat && !p.lliure; });
+        var prods = productesDe(m, x.nom, false, nl).filter(function (p) { return !p.amagat && !p.lliure && alWeb(x, p.categoria); });
         var ex = existencies(prods, movimentsDe(m, x.nom), reservesDe(m, x.nom));
         return {
           nom: x.nom, data: x.data,
@@ -412,7 +419,7 @@ var Nucli = (function () {
     });
     var ids = Object.keys(q);
     if (!ids.length) return { ok: false, error: 'No has triat res.' };
-    var prods = productesDe(m, par, false).filter(function (pr) { return !pr.amagat && !pr.lliure; }), per = {}, total = 0, unitats = 0;
+    var prods = productesDe(m, par, false).filter(function (pr) { return !pr.amagat && !pr.lliure && alWeb(x, pr.categoria); }), per = {}, total = 0, unitats = 0;
     prods.forEach(function (pr) { per[pr.id] = pr; });
     var ex = existencies(prods, movs, reservesDe(m, par));
     for (var i = 0; i < ids.length; i++) {
@@ -442,7 +449,19 @@ var Nucli = (function () {
     return { ok: true, paradetes: paradetes(m) };
   }
 
-  var ADMIN = { reservesObertes: reservesObertes, novaParadeta: novaParadeta, novaCategoria: novaCategoria, amagaCategoria: amagaCategoria, esborraCategoria: esborraCategoria };
+  // Treu o torna a posar una categoria al web de reserves d'una paradeta (a l'app de venda hi continua)
+  function webCategoria(p, m) {
+    var par = txt(p.paradeta), cat = txt(p.categoria), fila = -1, actual = [];
+    if (!cat) return { ok: false, error: 'Falta la categoria' };
+    m.llegir(FULLS.paradetes).forEach(function (f, i) { if (fila < 0 && txt(f[0]) === par) { fila = i; actual = llistaCats(f[4]); } });
+    if (fila < 0) return { ok: false, error: 'No trobo la paradeta' };
+    var llista = actual.filter(function (x) { return x.toLowerCase() !== cat.toLowerCase(); });
+    if (!p.alWeb) llista.push(cat);
+    m.escriure(FULLS.paradetes, fila, 4, llista.join(', '));
+    return { ok: true, paradetes: paradetes(m) };
+  }
+
+  var ADMIN = { webCategoria: webCategoria, reservesObertes: reservesObertes, novaParadeta: novaParadeta, novaCategoria: novaCategoria, amagaCategoria: amagaCategoria, esborraCategoria: esborraCategoria };
 
   function respon(p, m) {
     try {
