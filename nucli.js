@@ -137,7 +137,9 @@ var Nucli = (function () {
       return lin.map(function (l) { return fila(l.producte, l.nom, l.quantitat, l.preu, null); });
     }
     if (op.tipus === 'anulacio') return [fila('', '', null, null, -Math.abs(op.import || 0))];
-    return [fila('', '', null, null, op.import || 0)]; // diners, canvi, recompte
+    // diners, canvi, recompte; del canvi i el recompte, el que hi havia de cada moneda i bitllet (a la columna «Producte»)
+    var detall = (op.tipus === 'canvi' || op.tipus === 'recompte') ? txt(op.detall).slice(0, 300) : '';
+    return [fila('', detall, null, null, op.import || 0)];
   }
 
   // Una fila del full Moviments → objecte per a l'app

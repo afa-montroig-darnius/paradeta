@@ -171,6 +171,7 @@ function model() {
   });
   const ultim = t => movs.filter(m => m.tipus === t).sort(perData).pop();
   const canvi = ultim('canvi'), recompte = ultim('recompte');
+  const canviDetall = canvi ? canvi.nom : '', recompteDetall = recompte ? recompte.nom : '';
 
   // reserves del web: l'estat (pendent, recollida, anul·lada) inclou el que encara és a la cua
   const reserves = Nucli.estatReserves(JSON.parse(JSON.stringify(d.reserves || [])), movs);
@@ -201,7 +202,7 @@ function model() {
   const totalDiners = suma(diners.map(m => m.import || 0));
   return {
     d, provs, productes, categories, amagades, visibles, ambMoviments, vendes, reserves, resPendents, sortides, retorns, retornat, diners,
-    canvi: canvi ? canvi.import : null, recompte: recompte ? recompte.import : null,
+    canvi: canvi ? canvi.import : null, recompte: recompte ? recompte.import : null, canviDetall, recompteDetall,
     totalVendes, totalDiners,
     fora: d.paradeta.fora,
     foraUnitats: retornat ? 0 : suma(Object.values(sortides)),
@@ -545,32 +546,75 @@ function desaProducte() {
 }
 
 // ---------- CANVI INICIAL I RECOMPTE ----------
+// Comptar els diners moneda a moneda (o posar només el total). Es fa en obrir (canvi inicial) i en tancar (recompte).
+const BITLLETS = [10000, 5000, 2000, 1000, 500], MONEDES = [200, 100, 50, 20, 10, 5, 2, 1];
+const etiqueta = c => c >= 100 ? `${c / 100} €` : `${c} ct`;
+// «20 € × 2; 50 ct × 4» ↔ {2000: 2, 50: 4}
+const textDetall = o => [...BITLLETS, ...MONEDES].filter(c => o[c] > 0).map(c => `${etiqueta(c)} × ${o[c]}`).join('; ');
+function llegeixDetall(t) {
+  const o = {};
+  String(t || '').split(';').forEach(x => {
+    const m = x.match(/(\d+)\s*(€|ct)\s*×\s*(\d+)/);
+    if (m) o[m[2] === '€' ? Number(m[1]) * 100 : Number(m[1])] = Number(m[3]);
+  });
+  return o;
+}
+let caixa = {};
+// tipus: 'canvi' o 'recompte'; valors: {cèntims: quantitat}; total: import si només hi ha el total
+function caixaSheet(tipus, valors, total, nomesTotal) {
+  caixa = { tipus, nomesTotal: nomesTotal != null ? nomesTotal : !Object.keys(valors).length && total != null };
+  const M = model(), canvi = tipus === 'canvi', has = canvi && M && M.canvi != null;
+  const fila = c => `<div class="moneda"><label for="d${c}">${etiqueta(c)}</label><input type="text" id="d${c}" inputmode="numeric" autocomplete="off" placeholder="0" value="${valors[c] || ''}" oninput="sumaCaixa()"><span class="num" id="s${c}"></span></div>`;
+  sheet(`<h2>${canvi ? 'Amb quant canvi comences?' : 'Comptar la caixa'}</h2>
+    <p class="muted" style="margin-bottom:12px">${canvi ? 'Compta els diners que hi ha a la caixa abans de la primera venda.' : 'Compta tots els diners que hi ha a la caixa. L\'app et dirà si quadra.'} Posa quants n'hi ha de cada.</p>
+    <div id="cxd" ${caixa.nomesTotal ? 'hidden' : ''}>
+      <div class="label">Bitllets</div><div class="panel monedes">${BITLLETS.map(fila).join('')}</div>
+      <div class="label">Monedes</div><div class="panel monedes">${MONEDES.map(fila).join('')}</div>
+    </div>
+    <div id="cxt" ${caixa.nomesTotal ? '' : 'hidden'}><label class="micro" for="ct">Import total</label><input type="text" id="ct" inputmode="decimal" placeholder="p. ex. 50,00" value="${total != null ? euroText(total) : ''}" oninput="sumaCaixa()"></div>
+    <button class="txtbtn" style="margin:2px 0 10px" onclick="modeCaixa()">${caixa.nomesTotal ? 'Comptar moneda a moneda' : 'Posar només l\'import total'}</button>
+    <div class="peu"><div class="change good" id="cxr"></div>
+    <div class="row"><button class="btn sec" onclick="tanca()">${canvi && !has ? 'Més tard' : 'Enrere'}</button><button class="btn pri" onclick="desaCaixa()">${canvi && !has ? 'Començar a vendre' : 'Desar'}</button></div></div>`);
+  sumaCaixa();
+}
+function modeCaixa() {
+  const v = llegeixCaixa();
+  if (caixa.nomesTotal) caixaSheet(caixa.tipus, {}, null, false);
+  else caixaSheet(caixa.tipus, {}, v.error ? null : v.total || null, true);
+}
+function llegeixCaixa() {
+  if (caixa.nomesTotal) { const t = parseEur($('#ct').value); return { total: t, detall: '', error: t == null || t < 0 }; }
+  const o = {}; let total = 0, error = false;
+  [...BITLLETS, ...MONEDES].forEach(c => {
+    const t = ($('#d' + c).value || '').trim(), n = t === '' ? 0 : Number(t);
+    if (!Number.isInteger(n) || n < 0) error = true;
+    else { o[c] = n; total += n * c; }
+  });
+  return { total, detall: textDetall(o), error, o };
+}
+function sumaCaixa() {
+  const v = llegeixCaixa();
+  if (!caixa.nomesTotal) [...BITLLETS, ...MONEDES].forEach(c => { const n = v.o[c] || 0; $('#s' + c).textContent = n ? eur(n * c) : ''; });
+  const M = model();
+  let h = `<div class="micro">${v.error ? 'Hi ha alguna quantitat que no és un número' : 'Total'}</div><b class="num">${eur(v.total || 0)}</b>`;
+  if (caixa.tipus === 'recompte' && M && !v.error) {
+    const esperat = (M.canvi || 0) + M.totalVendes + M.totalDiners, dif = (v.total || 0) - esperat;
+    h += `<div class="muted num" style="margin-top:4px">Hi hauria d'haver ${eur(esperat)} · ${dif === 0 ? 'quadra' : `diferència ${dif > 0 ? '+' : ''}${eur(dif)}`}</div>`;
+  }
+  $('#cxr').innerHTML = h;
+}
+function desaCaixa() {
+  const v = llegeixCaixa();
+  if (v.error || v.total == null) { toast(caixa.nomesTotal ? 'Import no vàlid' : 'Revisa les quantitats'); return; }
+  tanca();
+  afegeixOp({ tipus: caixa.tipus, import: v.total, detall: v.detall });
+  if (caixa.tipus === 'canvi') toast(`Canvi inicial: ${eur(v.total)}`);
+}
 function canviSheet() {
-  const M = model(), has = M && M.canvi != null;
-  sheet(`<h2>Amb quant canvi comences?</h2><p class="muted" style="margin-bottom:12px">Compta els diners que hi ha a la caixa abans de la primera venda.</p>
-    <label class="micro" for="ci">Canvi inicial</label><input type="text" id="ci" inputmode="decimal" placeholder="p. ex. 50,00" value="${has ? euroText(M.canvi) : ''}">
-    <div class="row"><button class="btn sec" onclick="tanca()">${has ? 'Enrere' : 'Més tard'}</button><button class="btn pri" onclick="desaCanvi()">${has ? 'Desar' : 'Començar a vendre'}</button></div>`);
-  $('#ci').focus();
+  const M = model(), d = M ? llegeixDetall(M.canviDetall) : {};
+  caixaSheet('canvi', d, M && M.canvi != null && !Object.keys(d).length ? M.canvi : null);
 }
-function desaCanvi() {
-  const v = parseEur($('#ci').value);
-  if (v == null || v < 0) { toast('Import no vàlid'); return; }
-  tanca();
-  afegeixOp({ tipus: 'canvi', import: v });
-  toast(`Canvi inicial: ${eur(v)}`);
-}
-function recompteSheet() {
-  sheet(`<h2>Comptar la caixa</h2><p class="muted" style="margin-bottom:12px">Compta tots els diners que hi ha a la caixa i posa el total. L'app et dirà si quadra.</p>
-    <label class="micro" for="rc">Diners comptats</label><input type="text" id="rc" inputmode="decimal" placeholder="p. ex. 432,50">
-    <div class="row"><button class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri" onclick="desaRecompte()">Desar</button></div>`);
-  $('#rc').focus();
-}
-function desaRecompte() {
-  const v = parseEur($('#rc').value);
-  if (v == null || v < 0) { toast('Import no vàlid'); return; }
-  tanca();
-  afegeixOp({ tipus: 'recompte', import: v });
-}
+function recompteSheet() { caixaSheet('recompte', {}, null); }
 
 // ---------- TOTALS ----------
 function vTotals(M) {
@@ -693,9 +737,10 @@ function vResum(M) {
   if (M.resPendents.length) h += `<div class="notice">${M.resPendents.length === 1 ? 'Hi ha 1 reserva' : `Hi ha ${M.resPendents.length} reserves`} per recollir</div>`;
 
   h += `<div class="label">Comptar la caixa</div><div class="panel">`;
+  if (M.canviDetall) h += `<div class="r"><span>Canvi inicial<br><span class="muted num" style="font-size:13px">${esc(M.canviDetall)}</span></span><span class="v num">${eur(M.canvi)}</span></div>`;
   if (M.recompte != null) {
     const dif = M.recompte - esperat;
-    h += `<div class="r"><span>Comptat</span><span class="v num">${eur(M.recompte)}</span></div>
+    h += `<div class="r"><span>Comptat${M.recompteDetall ? `<br><span class="muted num" style="font-size:13px">${esc(M.recompteDetall)}</span>` : ''}</span><span class="v num">${eur(M.recompte)}</span></div>
       <div class="r tot"><span>Diferència</span><span class="v num" style="color:${dif === 0 ? 'var(--good)' : 'var(--amber)'}">${dif > 0 ? '+' : ''}${eur(dif)}</span></div>`;
   }
   h += `<div class="btns"><button class="btn sec" onclick="recompteSheet()">${M.recompte != null ? 'Tornar a comptar' : 'Comptar ara'}</button></div></div>`;
@@ -927,10 +972,10 @@ function descarrega() {
     ['Producte', 'Categoria', 'Proveïdor', 'Preu', 'Cost', 'Inicial', 'Venut a la parada', 'Venut fora', 'Queda', 'Reservat per recollir', 'Import venut', 'Cost del venut']];
   alfa(M.productes).forEach(p => files.push([p.nom, p.categoria, p.proveidor, p.lliure ? 'Lliure' : n(p.preu), n(p.cost), p.inicial, p.venutsParada, p.venutsFora, p.queda, p.reservat,
     n(p.ingres), p.cost == null ? '' : n(p.venuts * p.cost)]));
-  files.push([], ['Caixa'], ['Canvi inicial', n(M.canvi)], ['Vendes a la parada', n(M.totalVendes)]);
+  files.push([], ['Caixa'], ['Canvi inicial', n(M.canvi), M.canviDetall || ''], ['Vendes a la parada', n(M.totalVendes)]);
   if (M.fora) files.push([`Diners ${de(M.fora)}`, n(M.totalDiners)], [`Pendent ${de(M.fora)}`, n(M.retornat ? M.foraDeu - M.totalDiners : 0)]);
   files.push(['Hi hauria d\'haver', n((M.canvi || 0) + M.totalVendes + M.totalDiners)]);
-  if (M.recompte != null) files.push(['Comptat', n(M.recompte)]);
+  if (M.recompte != null) files.push(['Comptat', n(M.recompte), M.recompteDetall || '']);
   files.push([], ['Liquidacions', 'A pagar', 'A tornar']);
   liquidacions(M).forEach(l => files.push([l.nom, n(l.pagar) + (l.faltenCost ? ' (falten costos)' : ''), l.retorna ? l.tornar : '']));
   if (M.reserves.length) {
