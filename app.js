@@ -510,10 +510,10 @@ function pintaCobrar() {
   sheet(`<div class="hero" style="margin-bottom:16px"><div class="micro">Total a cobrar</div><div class="big num">${eur(t)}</div></div>
     <div class="micro">Ha pagat amb</div>
     <div class="bills">${opts.map(([l, v]) => `<button class="num ${pag.sel === l ? 'on' : ''}" ${v < t ? 'disabled' : ''} onclick="pag.sel='${l}';pag.rebut=${v};pintaCobrar()">${l}</button>`).join('')}
-      <button class="${pag.sel === 'Altre' ? 'on' : ''}" onclick="pag.sel='Altre';pag.rebut=null;pintaCobrar()">Altre</button></div>
+      <button class="${pag.sel === 'Altre' ? 'on' : ''}" onclick="pag.sel='Altre';pag.rebut=null;pintaCobrar()">Altre</button>
+      <button class="tot ${pen ? 'on' : ''}" onclick="pag.sel='Pendent';pag.rebut=null;pintaCobrar()">Ara no paga · pagament pendent</button></div>
     ${pag.sel === 'Altre' ? `<input type="text" inputmode="decimal" id="cust" placeholder="Import rebut, p. ex. 12,50" oninput="pag.rebut=parseEur(this.value);actualitzaCanvi()">` : ''}
-    <button class="txtbtn" style="margin:0 0 10px" onclick="pag.sel=${pen ? 'null' : "'Pendent'"};pag.rebut=null;pintaCobrar()">${pen ? 'No, paga ara' : 'Ara no paga: pagament pendent'}</button>
-    ${pen ? `<label class="micro" for="pq">Qui ho ha de pagar?</label><input type="text" id="pq" maxlength="60" autocomplete="off" placeholder="Nom (i, si cal, de qui és pare o mare)" value="${esc(pag.qui)}" oninput="pag.qui=this.value;actualitzaCanvi()">
+    ${pen ? `<label class="micro" for="pq">Qui ho ha de pagar?</label><input type="text" id="pq" maxlength="60" autocomplete="off" placeholder="Nom" value="${esc(pag.qui)}" oninput="pag.qui=this.value;actualitzaCanvi()">
       <p class="muted" style="margin:-4px 0 10px;font-size:14px">S'endu el producte i els diners no entren a la caixa fins que no pagui. Quan pagui, ho marques a Resum › Pendents de pagar.</p>` : ''}
     <div id="chg"></div>
     <div class="row"><button class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri" id="okbtn" onclick="confirmaVenda()">${pen ? 'Confirmar sense cobrar' : 'Confirmar venda'}</button></div>`);
