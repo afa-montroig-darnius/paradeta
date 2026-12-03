@@ -25,7 +25,7 @@ var Nucli = (function () {
     'Paradetes': ['Nom', 'Data', 'Ven fora', 'Reserves obertes', 'Categories que no surten al web'],
     'Proveïdors': ['Nom', 'Descompte %', 'Es retorna'],
     'Productes': ['Id', 'Paradeta', 'Nom', 'Categoria', 'Proveïdor', 'Preu venda', 'Preu cost', 'Quantitat inicial', 'Amagat'],
-    'Moviments': ['Operació', 'Paradeta', 'Data i hora', 'Tipus', 'Id producte', 'Producte', 'Quantitat', 'Preu', 'Import', 'Referència', 'Dispositiu'],
+    'Moviments': ['Operació', 'Paradeta', 'Data i hora', 'Tipus', 'Id producte', 'Producte', 'Quantitat', 'Preu', 'Import', 'Referència', 'Dispositiu', 'Pagament pendent'],
     // Les reserves que es fan des del web: una fila per producte. «Codi» evita que un reenviament la dupliqui.
     'Reserves': ['Número', 'Paradeta', 'Data i hora', 'Nom', 'Telèfon', 'Id producte', 'Producte', 'Quantitat', 'Preu', 'Codi', 'Comentari']
   };
@@ -39,12 +39,15 @@ var Nucli = (function () {
     diners: 'Diners fora',
     canvi: 'Canvi inicial',
     recompte: 'Recompte caixa',
-    anulReserva: 'Anul·lació reserva'
+    anulReserva: 'Anul·lació reserva',
+    cobrament: 'Cobrament pendent' // el que es cobra més tard d'una venda que va quedar pendent de pagar
   };
   var CODI = {};
   Object.keys(TIPUS).forEach(function (k) { CODI[TIPUS[k]] = k; });
 
   function txt(v) { return v == null ? '' : String(v).trim(); }
+  // Text lliure en una sola línia i curt
+  function linia(v, max) { return txt(v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max); }
   // Ids d'operacions, productes, referències i dispositius: només lletres, xifres, «-» i «_».
   // Així no poden portar codi ni fórmules quan l'app o el full els fan servir.
   function idOk(v) { return /^[A-Za-z0-9_-]{1,40}$/.test(v); }
@@ -122,15 +125,22 @@ var Nucli = (function () {
     if (op.dispositiu && !idOk(txt(op.dispositiu))) throw new Error('Dispositiu no vàlid');
     (op.linies || []).forEach(function (l) { if (!l || (l.producte && !idOk(txt(l.producte)))) throw new Error('Producte no vàlid'); });
     var d = new Date(op.ts || Date.now());
+    // Venda pendent de pagar: qui ho ha de pagar (a la columna «Pagament pendent» de cada línia)
+    var pendent = op.tipus === 'venda' ? linia(op.pendent, 60) : '';
+    if (op.tipus === 'venda' && op.pendent != null && !pendent) throw new Error('Falta qui ha de pagar');
     function fila(prod, nom, q, preu, imp) {
       return [op.id, op.paradeta, d, t, prod || '', nom || '',
         q == null ? '' : q, preu == null ? '' : euros(preu), imp == null ? '' : euros(imp),
-        op.ref || '', op.dispositiu || ''];
+        op.ref || '', op.dispositiu || '', pendent];
     }
     var lin = op.linies || [];
     if (op.tipus === 'venda') {
       if (!lin.length) throw new Error('Venda sense productes');
       return lin.map(function (l) { return fila(l.producte, l.nom, l.quantitat, l.preu, l.quantitat * l.preu); });
+    }
+    if (op.tipus === 'cobrament') { // ref = la venda que es cobra; a «Producte», qui l'ha pagada
+      if (!op.ref) throw new Error('Falta la venda que es cobra');
+      return [fila('', linia(op.detall, 60), null, null, op.import || 0)];
     }
     if (op.tipus === 'sortida' || op.tipus === 'retorn') {
       if (!lin.length) return [fila('', '', 0, null, null)];
@@ -147,7 +157,7 @@ var Nucli = (function () {
     return {
       op: txt(r[0]), paradeta: txt(r[1]), ts: iso(r[2]), tipus: CODI[txt(r[3])] || txt(r[3]),
       producte: txt(r[4]), nom: txt(r[5]), quantitat: num(r[6]) || 0,
-      preu: cents(r[7]), import: cents(r[8]), ref: txt(r[9])
+      preu: cents(r[7]), import: cents(r[8]), ref: txt(r[9]), pendent: txt(r[11])
     };
   }
 

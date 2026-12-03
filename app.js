@@ -151,11 +151,15 @@ function model() {
   const vendes = [], perOp = {};
   movs.filter(m => m.tipus === 'venda').forEach(m => {
     let v = perOp[m.op];
-    if (!v) { v = perOp[m.op] = { op: m.op, ts: m.ts, ref: m.ref, linies: [], total: 0, anulada: anul.has(m.op) }; vendes.push(v); }
+    if (!v) { v = perOp[m.op] = { op: m.op, ts: m.ts, ref: m.ref, pendent: m.pendent || '', linies: [], total: 0, anulada: anul.has(m.op) }; vendes.push(v); }
     v.linies.push(m);
     v.total += m.import || 0;
   });
   vendes.sort(perData);
+  // Vendes pendents de pagar: la persona s'endu el producte i paga més tard (llavors es fa un «cobrament»)
+  movs.filter(m => m.tipus === 'cobrament').forEach(m => { if (perOp[m.ref]) perOp[m.ref].cobrada = m; });
+  const perCobrar = vendes.filter(v => v.pendent && !v.anulada && !v.cobrada);
+  const totalPendent = suma(perCobrar.map(v => v.total));
   const venutsParada = {}, ingresParada = {};
   vendes.filter(v => !v.anulada).forEach(v => v.linies.forEach(l => {
     venutsParada[l.producte] = (venutsParada[l.producte] || 0) + l.quantitat;
@@ -203,7 +207,9 @@ function model() {
   return {
     d, provs, productes, categories, amagades, visibles, ambMoviments, vendes, reserves, resPendents, sortides, retorns, retornat, diners,
     canvi: canvi ? canvi.import : null, recompte: recompte ? recompte.import : null, canviDetall, recompteDetall,
-    totalVendes, totalDiners,
+    totalVendes, totalDiners, perCobrar, totalPendent,
+    // el que hi hauria d'haver a la caixa: el que no s'ha pagat encara no hi és
+    esperat: (canvi ? canvi.import : 0) + totalVendes - totalPendent + totalDiners,
     fora: d.paradeta.fora,
     foraUnitats: retornat ? 0 : suma(Object.values(sortides)),
     foraDeu: retornat ? suma(productes.map(p => p.venutsFora * p.preu)) : 0
@@ -490,23 +496,36 @@ function pintaCistella(M) {
 
 // ---------- COBRAR ----------
 let pag = {};
-function obreCobrar() { pag = { sel: null, rebut: null }; pintaCobrar(); }
+function obreCobrar() {
+  const M = model(), rc = S.reserva && M.reserves.find(r => r.ref === S.reserva);
+  pag = { sel: null, rebut: null, qui: rc ? rc.nom : '' };
+  pintaCobrar();
+}
 function pintaCobrar() {
-  const M = model(), t = totalCistella(M);
+  const M = model(), t = totalCistella(M), pen = pag.sel === 'Pendent';
   const opts = [['Exacte', t], ['5 €', 500], ['10 €', 1000], ['20 €', 2000], ['50 €', 5000]];
   sheet(`<div class="hero" style="margin-bottom:16px"><div class="micro">Total a cobrar</div><div class="big num">${eur(t)}</div></div>
     <div class="micro">Ha pagat amb</div>
     <div class="bills">${opts.map(([l, v]) => `<button class="num ${pag.sel === l ? 'on' : ''}" ${v < t ? 'disabled' : ''} onclick="pag.sel='${l}';pag.rebut=${v};pintaCobrar()">${l}</button>`).join('')}
       <button class="${pag.sel === 'Altre' ? 'on' : ''}" onclick="pag.sel='Altre';pag.rebut=null;pintaCobrar()">Altre</button></div>
     ${pag.sel === 'Altre' ? `<input type="text" inputmode="decimal" id="cust" placeholder="Import rebut, p. ex. 12,50" oninput="pag.rebut=parseEur(this.value);actualitzaCanvi()">` : ''}
+    <button class="txtbtn" style="margin:0 0 10px" onclick="pag.sel=${pen ? 'null' : "'Pendent'"};pag.rebut=null;pintaCobrar()">${pen ? 'No, paga ara' : 'Ara no paga: pagament pendent'}</button>
+    ${pen ? `<label class="micro" for="pq">Qui ho ha de pagar?</label><input type="text" id="pq" maxlength="60" autocomplete="off" placeholder="Nom (i, si cal, de qui és pare o mare)" value="${esc(pag.qui)}" oninput="pag.qui=this.value;actualitzaCanvi()">
+      <p class="muted" style="margin:-4px 0 10px;font-size:14px">S'endu el producte i els diners no entren a la caixa fins que no pagui. Quan pagui, ho marques a Resum › Pendents de pagar.</p>` : ''}
     <div id="chg"></div>
-    <div class="row"><button class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri" id="okbtn" onclick="confirmaVenda()">Confirmar venda</button></div>`);
+    <div class="row"><button class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri" id="okbtn" onclick="confirmaVenda()">${pen ? 'Confirmar sense cobrar' : 'Confirmar venda'}</button></div>`);
   actualitzaCanvi();
   if (pag.sel === 'Altre') $('#cust').focus();
+  if (pen && !pag.qui) $('#pq').focus();
 }
 function actualitzaCanvi() {
   const t = totalCistella(model()), g = pag.rebut;
   let h;
+  if (pag.sel === 'Pendent') {
+    $('#chg').innerHTML = `<div class="change bad"><div class="micro">Queda pendent de pagar</div><b class="num">${eur(t)}</b></div>`;
+    $('#okbtn').disabled = pag.qui.trim().length < 2;
+    return;
+  }
   if (g == null) h = `<div class="change"><span class="muted">Tria amb què paga per veure el canvi</span></div>`;
   else if (g < t) h = `<div class="change bad"><div class="micro">Falten</div><b class="num">${eur(t - g)}</b></div>`;
   else h = `<div class="change good"><div class="micro">${g === t ? 'Import just' : 'Has de tornar'}</div><b class="num">${eur(g - t)}</b></div>`;
@@ -517,11 +536,13 @@ function confirmaVenda() {
   const M = model();
   const linies = Object.entries(S.cistella).map(([k, q]) => { const p = M.productes.find(x => x.id === prodDe(k)); return { producte: p.id, nom: p.nom, quantitat: q, preu: preuDe(k, p) }; });
   if (!linies.length) return tanca();
-  const ref = S.reserva;
+  const ref = S.reserva, pendent = pag.sel === 'Pendent' ? pag.qui.trim() : '';
+  if (pag.sel === 'Pendent' && pendent.length < 2) return;
   S.cistella = {}; S.cistellaOberta = false; S.reserva = null;
   tanca();
-  afegeixOp(Object.assign({ tipus: 'venda', linies, import: suma(linies.map(l => l.quantitat * l.preu)) }, ref ? { ref } : {}));
-  toast(S.xarxa === 'error' ? 'Venda guardada al mòbil. S\'enviarà quan hi hagi connexió.' : ref ? 'Reserva recollida i cobrada' : 'Venda guardada');
+  afegeixOp(Object.assign({ tipus: 'venda', linies, import: suma(linies.map(l => l.quantitat * l.preu)) }, ref ? { ref } : {}, pendent ? { pendent } : {}));
+  toast(S.xarxa === 'error' ? 'Venda guardada al mòbil. S\'enviarà quan hi hagi connexió.'
+    : pendent ? `Venda guardada: ${pendent} ho ha de pagar` : ref ? 'Reserva recollida i cobrada' : 'Venda guardada');
 }
 
 // ---------- PRODUCTE QUE NO ÉS A LA LLISTA ----------
@@ -598,7 +619,7 @@ function sumaCaixa() {
   const M = model();
   let h = `<div class="micro">${v.error ? 'Hi ha alguna quantitat que no és un número' : 'Total'}</div><b class="num">${eur(v.total || 0)}</b>`;
   if (caixa.tipus === 'recompte' && M && !v.error) {
-    const esperat = (M.canvi || 0) + M.totalVendes + M.totalDiners, dif = (v.total || 0) - esperat;
+    const esperat = M.esperat, dif = (v.total || 0) - esperat;
     h += `<div class="muted num" style="margin-top:4px">Hi hauria d'haver ${eur(esperat)} · ${dif === 0 ? 'quadra' : `diferència ${dif > 0 ? '+' : ''}${eur(dif)}`}</div>`;
   }
   $('#cxr').innerHTML = h;
@@ -625,6 +646,7 @@ function vTotals(M) {
   if (!M.vendes.length) return h + `<p class="muted">Encara no hi ha cap venda.</p>`;
   h += `<div class="panel">${[...M.vendes].reverse().map((v, i) => `<div class="r sale ${v.anulada ? 'void' : ''}"><div class="t">
       <div class="muted num">#${M.vendes.length - i} · ${hhmm(v.ts)}${v.ref ? ` · reserva ${esc(v.ref.slice(1))}` : ''}${v.anulada ? ' · anul·lada' : ''}</div>
+      ${v.pendent && !v.anulada ? `<div class="${v.cobrada ? 'muted' : 'pend'}">${v.cobrada ? `Pagada més tard per ${esc(v.pendent)} (${esc(dataCurta(v.cobrada.ts))} ${hhmm(v.cobrada.ts)})` : `Pendent de pagar: ${esc(v.pendent)}`}</div>` : ''}
       ${v.linies.map(l => `<div>${l.quantitat}× ${esc(l.nom)}</div>`).join('')}</div>
       <div style="text-align:right"><div class="v num">${eur(v.total)}</div>${v.anulada ? '' : `<button class="txtbtn" onclick="anulla('${v.op}')">Anul·lar</button>`}</div></div>`).join('')}</div>`;
   return h;
@@ -634,6 +656,27 @@ function anulla(op) {
   if (!v || !confirm(`Anul·lar aquesta venda de ${eur(v.total)}? Les unitats tornaran a l'estoc.`)) return;
   afegeixOp({ tipus: 'anulacio', ref: op, import: v.total });
   toast('Venda anul·lada');
+}
+
+// ---------- PENDENTS DE PAGAR ----------
+// Vendes en què la persona s'ha endut el producte sense pagar: quan paga, es marca i els diners entren a la caixa.
+function vPendents(M) {
+  const totes = M.vendes.filter(v => v.pendent && !v.anulada);
+  if (!totes.length) return '';
+  const pagades = totes.filter(v => v.cobrada);
+  return `<div class="label">Pendents de pagar</div><div class="panel">
+    ${M.perCobrar.map(v => `<div class="r sale"><div class="t"><b>${esc(v.pendent)}</b>
+        <div class="muted num">${esc(dataCurta(v.ts))} ${hhmm(v.ts)}${v.ref ? ` · reserva ${esc(v.ref.slice(1))}` : ''}</div>
+        ${v.linies.map(l => `<div>${l.quantitat}× ${esc(l.nom)}</div>`).join('')}</div>
+      <div style="text-align:right"><div class="v num">${eur(v.total)}</div><button class="txtbtn" onclick="haPagat('${v.op}')">Ha pagat</button></div></div>`).join('')}
+    ${M.perCobrar.length ? '' : '<div class="r"><span class="muted">Ja ho han pagat tot.</span></div>'}
+    ${pagades.length ? `<div class="r"><span class="muted">Pagades més tard: ${pagades.length} · ${eur(suma(pagades.map(v => v.total)))}</span></div>` : ''}</div>`;
+}
+function haPagat(op) {
+  const v = model().perCobrar.find(x => x.op === op);
+  if (!v || !confirm(`${v.pendent} paga ara ${eur(v.total)}? Els diners entren a la caixa.`)) return;
+  afegeixOp({ tipus: 'cobrament', ref: op, import: v.total, detall: v.pendent });
+  toast(`Cobrat: ${eur(v.total)}`);
 }
 
 // ---------- VENDA FORA DE LA PARADA ----------
@@ -725,13 +768,15 @@ function desaDiners() {
 
 // ---------- RESUM ----------
 function vResum(M) {
-  const admin = M.d.admin, esperat = (M.canvi || 0) + M.totalVendes + M.totalDiners;
+  const admin = M.d.admin, esperat = M.esperat;
   const pend = M.retornat ? M.foraDeu - M.totalDiners : 0;
   let h = `<div class="hero"><div class="micro">Hi hauria d'haver a la caixa</div><div class="big num">${eur(esperat)}</div>
     <div class="sub"><div><span class="micro">Canvi inicial</span><b class="num">${M.canvi == null ? '—' : eur(M.canvi)}</b><button class="herolink" onclick="canviSheet()">${M.canvi == null ? 'Posar' : 'Canviar'}</button></div>
     <div><span class="micro">Vendes</span><b class="num">${eur(M.totalVendes)}</b></div>
+    ${M.totalPendent ? `<div><span class="micro">Sense pagar</span><b class="num">− ${eur(M.totalPendent)}</b></div>` : ''}
     ${M.fora ? `<div><span class="micro">${esc(de(M.fora))}</span><b class="num">${eur(M.totalDiners)}</b></div>` : ''}</div></div>`;
   if (M.canvi == null) h += `<div class="notice">Falta posar el canvi inicial de la caixa</div>`;
+  if (M.perCobrar.length) h += `<div class="notice">${M.perCobrar.length === 1 ? 'Hi ha 1 venda pendent' : `Hi ha ${M.perCobrar.length} vendes pendents`} de pagar: <span class="num">${eur(M.totalPendent)}</span></div>`;
   if (pend > 0) h += `<div class="notice">${esc(M.fora)} encara ha de portar <span class="num">${eur(pend)}</span></div>`;
   if (M.foraUnitats) h += `<div class="notice">${esc(M.fora)} encara té ${M.foraUnitats} productes a fora</div>`;
   if (M.resPendents.length) h += `<div class="notice">${M.resPendents.length === 1 ? 'Hi ha 1 reserva' : `Hi ha ${M.resPendents.length} reserves`} per recollir</div>`;
@@ -745,6 +790,7 @@ function vResum(M) {
   }
   h += `<div class="btns"><button class="btn sec" onclick="recompteSheet()">${M.recompte != null ? 'Tornar a comptar' : 'Comptar ara'}</button></div></div>`;
 
+  h += vPendents(M);
   if (M.fora) h += vFora(M);
 
   if (admin) {
@@ -974,10 +1020,17 @@ function descarrega() {
     n(p.ingres), p.cost == null ? '' : n(p.venuts * p.cost)]));
   files.push([], ['Caixa'], ['Canvi inicial', n(M.canvi), M.canviDetall || ''], ['Vendes a la parada', n(M.totalVendes)]);
   if (M.fora) files.push([`Diners ${de(M.fora)}`, n(M.totalDiners)], [`Pendent ${de(M.fora)}`, n(M.retornat ? M.foraDeu - M.totalDiners : 0)]);
-  files.push(['Hi hauria d\'haver', n((M.canvi || 0) + M.totalVendes + M.totalDiners)]);
+  if (M.totalPendent) files.push(['Vendes pendents de pagar', '-' + n(M.totalPendent)]);
+  files.push(['Hi hauria d\'haver', n(M.esperat)]);
   if (M.recompte != null) files.push(['Comptat', n(M.recompte), M.recompteDetall || '']);
   files.push([], ['Liquidacions', 'A pagar', 'A tornar']);
   liquidacions(M).forEach(l => files.push([l.nom, n(l.pagar) + (l.faltenCost ? ' (falten costos)' : ''), l.retorna ? l.tornar : '']));
+  const ambPendent = M.vendes.filter(v => v.pendent && !v.anulada);
+  if (ambPendent.length) {
+    files.push([], ['Pagament pendent', 'Data', 'Productes', 'Import', 'Pagat']);
+    ambPendent.forEach(v => files.push([v.pendent, `${dataCurta(v.ts)} ${hhmm(v.ts)}`, v.linies.map(l => `${l.quantitat}× ${l.nom}`).join(', '), n(v.total),
+      v.cobrada ? `${dataCurta(v.cobrada.ts)} ${hhmm(v.cobrada.ts)}` : 'No']));
+  }
   if (M.reserves.length) {
     const estat = { pendent: 'Per recollir', recollida: 'Recollida', anullada: 'Anul·lada' };
     files.push([], ['Reserves', 'Nom', 'Telèfon', 'Productes', 'Import', 'Estat', 'Comentari']);

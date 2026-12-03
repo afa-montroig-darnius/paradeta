@@ -124,6 +124,7 @@ nav button.on .ic{background:var(--accent-soft)}
 .sale .t{flex:1;min-width:0}
 .sale.void{opacity:.45}
 .sale.void .t{text-decoration:line-through}
+.sale .pend{color:var(--amber);font-weight:600}
 .txtbtn{background:none;border:0;color:var(--red);font-weight:600;font-size:13px;cursor:pointer;padding:4px 0}
 .chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 9px;font-weight:600;font-size:12px;white-space:nowrap}
 .chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
