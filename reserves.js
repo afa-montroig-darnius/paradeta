@@ -7,7 +7,10 @@
 const $ = s => document.querySelector(s);
 const eur = c => ((c || 0) / 100).toLocaleString('ca-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const alfa = arr => [...arr].sort((a, b) => a.nom.localeCompare(b.nom, 'ca', { sensitivity: 'base' }));
+// Per ordre alfabètic; si només canvia la mida del final («Flor de Nadal gran / petita / mini»), de més gran a més petit
+const MIDES = { gran: 1, grans: 1, gros: 1, grossa: 1, 'mitjà': 2, mitjana: 2, petit: 3, petita: 3, petits: 3, petites: 3, mini: 4 };
+const midaDe = nom => { const m = nom.trim().match(/^(.*\S)\s+(\S+)$/), r = m && MIDES[m[2].toLowerCase()]; return r ? [m[1], r] : [nom, 0]; };
+const alfa = arr => [...arr].sort((a, b) => { const [x, i] = midaDe(a.nom), [y, j] = midaDe(b.nom); return x.localeCompare(y, 'ca', { sensitivity: 'base' }) || i - j; });
 const dataLlarga = iso => iso ? new Date(iso).toLocaleDateString('ca-ES', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
 const DEMO = !window.PARADETA_API;
 

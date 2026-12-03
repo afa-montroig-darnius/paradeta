@@ -18,7 +18,10 @@ const parseEur = v => { const s = String(v == null ? '' : v).trim().replace(/\s|
 const hhmm = iso => new Date(iso).toLocaleTimeString('ca-ES', { hour: '2-digit', minute: '2-digit' });
 const dataCurta = iso => iso ? new Date(iso).toLocaleDateString('ca-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 const suma = a => a.reduce((x, y) => x + y, 0);
-const alfa = arr => [...arr].sort((a, b) => a.nom.localeCompare(b.nom, 'ca', { sensitivity: 'base' }));
+// Per ordre alfabètic; si només canvia la mida del final («Flor de Nadal gran / petita / mini»), de més gran a més petit
+const MIDES = { gran: 1, grans: 1, gros: 1, grossa: 1, 'mitjà': 2, mitjana: 2, petit: 3, petita: 3, petits: 3, petites: 3, mini: 4 };
+const midaDe = nom => { const m = nom.trim().match(/^(.*\S)\s+(\S+)$/), r = m && MIDES[m[2].toLowerCase()]; return r ? [m[1], r] : [nom, 0]; };
+const alfa = arr => [...arr].sort((a, b) => { const [x, i] = midaDe(a.nom), [y, j] = midaDe(b.nom); return x.localeCompare(y, 'ca', { sensitivity: 'base' }) || i - j; });
 const perData = (a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 const nouId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const euroText = c => c == null ? '' : (c / 100).toFixed(2).replace('.', ',');
@@ -240,7 +243,7 @@ const ICONES = {
 };
 function iconaCategoria(c) {
   const l = c.toLowerCase();
-  if (/llibre|conte|còmic|comic|revista/.test(l)) return ICONES.llibre;
+  if (/llibre|poem|conte|còmic|comic|revista/.test(l)) return ICONES.llibre;
   if (/plant|flor|ros|arbre|avet|verd/.test(l)) return ICONES.planta;
   if (/joc|jugar|puzzle|trencaclosques/.test(l)) return ICONES.joc;
   return ICONES.altre;
