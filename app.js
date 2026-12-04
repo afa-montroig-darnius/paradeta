@@ -521,7 +521,7 @@ function pintaCobrar() {
   const M = model(), t = totalCistella(M), pen = pag.sel === 'Pendent', dn = pag.sel === 'Diners';
   const quants = {};
   if (dn) pag.diners.forEach(c => { quants[c] = (quants[c] || 0) + 1; });
-  const boto = c => `<button class="num ${quants[c] ? 'on' : ''}" onclick="sumaDiner(${c})">${etiqueta(c)}${quants[c] ? `<i>× ${quants[c]}</i>` : ''}</button>`;
+  const boto = c => `<button class="num ${quants[c] ? 'on' : ''}" onclick="sumaDiner(${c})">${etiqueta(c)}${quants[c] ? `<i>×${quants[c]}</i>` : ''}</button>`;
   const abans = $('#overlay .pane'), scroll = abans ? abans.scrollTop : 0; // en un mòbil petit, que no salti amunt a cada toc
   sheet(`<div class="hero" style="margin-bottom:16px"><div class="micro">Total a cobrar</div><div class="big num">${eur(t)}</div></div>
     <div class="micro">Ha pagat amb</div>
@@ -529,7 +529,7 @@ function pintaCobrar() {
       <button class="${pag.sel === 'Altre' ? 'on' : ''}" onclick="triaPaga('Altre',null)">Altre import</button></div>
     <div class="bills b4">${PAGA_BITLLETS.map(boto).join('')}</div>
     <div class="bills b5">${PAGA_MONEDES.map(boto).join('')}</div>
-    ${dn ? `<div class="donat"><span class="num">${[...PAGA_BITLLETS, ...PAGA_MONEDES].filter(c => quants[c]).map(c => quants[c] > 1 ? `${etiqueta(c)} × ${quants[c]}` : etiqueta(c)).join(' + ')}</span><button class="txtbtn" onclick="desfesDiner()">Desfer</button></div>` : ''}
+    <div class="donat">${dn ? `<span class="num">${[...PAGA_BITLLETS, ...PAGA_MONEDES].filter(c => quants[c]).map(c => quants[c] > 1 ? `${etiqueta(c)} × ${quants[c]}` : etiqueta(c)).join(' + ')}</span><button class="txtbtn" onclick="desfesDiner()">Desfer</button>` : ''}</div>
     <div class="bills"><button class="tot ${pen ? 'on' : ''}" onclick="triaPaga('Pendent',null)">Ara no paga · pagament pendent</button></div>
     ${pag.sel === 'Altre' ? `<input type="text" inputmode="decimal" id="cust" placeholder="Import rebut, p. ex. 12,50" oninput="pag.rebut=parseEur(this.value);actualitzaCanvi()">` : ''}
     ${pen ? `<label class="micro" for="pq">Qui ho ha de pagar?</label><input type="text" id="pq" maxlength="60" autocomplete="off" placeholder="Nom" value="${esc(pag.qui)}" oninput="pag.qui=this.value;actualitzaCanvi()">

@@ -113,8 +113,10 @@ nav button.on .ic{background:var(--accent-soft)}
 .bills.b4{grid-template-columns:repeat(4,1fr);margin-top:0}
 .bills.b5{grid-template-columns:repeat(5,1fr);margin-top:0}
 .bills.b5 button{font-size:15px}
-.bills button i{display:block;font-style:normal;font-size:13px;font-weight:600;opacity:.85;margin-top:1px}
-.donat{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-4px 0 10px;font-size:14px}
+.bills button{position:relative}
+.bills button i{position:absolute;top:3px;right:7px;font-style:normal;font-size:11px;font-weight:700;line-height:1.2;opacity:.9}
+#chg .change{min-height:87px;box-sizing:border-box}
+.donat{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-4px 0 10px;font-size:14px;min-height:26px}
 .donat .txtbtn{margin:0;flex:none}
 .change{border-radius:var(--radius);padding:14px 16px;margin-bottom:14px;background:var(--panel);border:var(--card-border);box-shadow:var(--shadow)}
 .change b{display:block;font-family:var(--title-font);font-size:30px;font-weight:800;letter-spacing:-.8px;margin-top:2px}
