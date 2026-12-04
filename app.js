@@ -141,7 +141,7 @@ function model() {
     if (productes.some(p => p.id === o.producte.id)) return;
     const p = Object.assign({ inicial: 0 }, o.producte);
     const pv = provs[p.proveidor];
-    if (d.admin) p.cost = pv && pv.descompte != null ? Math.round(p.preu * (1 - pv.descompte / 100)) : null;
+    if (d.admin || d.costos) p.cost = pv && pv.descompte != null ? Math.round(p.preu * (1 - pv.descompte / 100)) : null;
     productes.push(p);
   });
   const vistes = new Set(d.moviments.map(m => m.op));
@@ -501,23 +501,43 @@ function pintaCistella(M) {
 let pag = {};
 function obreCobrar() {
   const M = model(), rc = S.reserva && M.reserves.find(r => r.ref === S.reserva);
-  pag = { sel: null, rebut: null, qui: rc ? rc.nom : '' };
+  pag = { sel: null, rebut: null, qui: rc ? rc.nom : '', diners: [] };
+  pintaCobrar();
+}
+// Bitllets i monedes que es poden tocar en cobrar: cada toc suma el que ha donat el client
+const PAGA_BITLLETS = [5000, 2000, 1000, 500], PAGA_MONEDES = [200, 100, 50, 20, 10];
+function triaPaga(sel, rebut) { pag.sel = sel; pag.rebut = rebut; pag.diners = []; pintaCobrar(); }
+function sumaDiner(c) {
+  if (pag.sel !== 'Diners') pag.diners = [];
+  pag.sel = 'Diners'; pag.diners.push(c); pag.rebut = suma(pag.diners);
+  pintaCobrar();
+}
+function desfesDiner() {
+  pag.diners.pop();
+  if (pag.diners.length) pag.rebut = suma(pag.diners); else { pag.sel = null; pag.rebut = null; }
   pintaCobrar();
 }
 function pintaCobrar() {
-  const M = model(), t = totalCistella(M), pen = pag.sel === 'Pendent';
-  const opts = [['Exacte', t], ['5 €', 500], ['10 €', 1000], ['20 €', 2000], ['50 €', 5000]];
+  const M = model(), t = totalCistella(M), pen = pag.sel === 'Pendent', dn = pag.sel === 'Diners';
+  const quants = {};
+  if (dn) pag.diners.forEach(c => { quants[c] = (quants[c] || 0) + 1; });
+  const boto = c => `<button class="num ${quants[c] ? 'on' : ''}" onclick="sumaDiner(${c})">${etiqueta(c)}${quants[c] ? `<i>× ${quants[c]}</i>` : ''}</button>`;
+  const abans = $('#overlay .pane'), scroll = abans ? abans.scrollTop : 0; // en un mòbil petit, que no salti amunt a cada toc
   sheet(`<div class="hero" style="margin-bottom:16px"><div class="micro">Total a cobrar</div><div class="big num">${eur(t)}</div></div>
     <div class="micro">Ha pagat amb</div>
-    <div class="bills">${opts.map(([l, v]) => `<button class="num ${pag.sel === l ? 'on' : ''}" ${v < t ? 'disabled' : ''} onclick="pag.sel='${l}';pag.rebut=${v};pintaCobrar()">${l}</button>`).join('')}
-      <button class="${pag.sel === 'Altre' ? 'on' : ''}" onclick="pag.sel='Altre';pag.rebut=null;pintaCobrar()">Altre</button>
-      <button class="tot ${pen ? 'on' : ''}" onclick="pag.sel='Pendent';pag.rebut=null;pintaCobrar()">Ara no paga · pagament pendent</button></div>
+    <div class="bills b2"><button class="${pag.sel === 'Exacte' ? 'on' : ''}" onclick="triaPaga('Exacte',${t})">Exacte</button>
+      <button class="${pag.sel === 'Altre' ? 'on' : ''}" onclick="triaPaga('Altre',null)">Altre import</button></div>
+    <div class="bills b4">${PAGA_BITLLETS.map(boto).join('')}</div>
+    <div class="bills b5">${PAGA_MONEDES.map(boto).join('')}</div>
+    ${dn ? `<div class="donat"><span class="num">${[...PAGA_BITLLETS, ...PAGA_MONEDES].filter(c => quants[c]).map(c => quants[c] > 1 ? `${etiqueta(c)} × ${quants[c]}` : etiqueta(c)).join(' + ')}</span><button class="txtbtn" onclick="desfesDiner()">Desfer</button></div>` : ''}
+    <div class="bills"><button class="tot ${pen ? 'on' : ''}" onclick="triaPaga('Pendent',null)">Ara no paga · pagament pendent</button></div>
     ${pag.sel === 'Altre' ? `<input type="text" inputmode="decimal" id="cust" placeholder="Import rebut, p. ex. 12,50" oninput="pag.rebut=parseEur(this.value);actualitzaCanvi()">` : ''}
     ${pen ? `<label class="micro" for="pq">Qui ho ha de pagar?</label><input type="text" id="pq" maxlength="60" autocomplete="off" placeholder="Nom" value="${esc(pag.qui)}" oninput="pag.qui=this.value;actualitzaCanvi()">
       <p class="muted" style="margin:-4px 0 10px;font-size:14px">S'endu el producte i els diners no entren a la caixa fins que no pagui. Quan pagui, ho marques a Resum › Pendents de pagar.</p>` : ''}
     <div id="chg"></div>
     <div class="row"><button class="btn sec" onclick="tanca()">Enrere</button><button class="btn pri" id="okbtn" onclick="confirmaVenda()">${pen ? 'Confirmar sense cobrar' : 'Confirmar venda'}</button></div>`);
   actualitzaCanvi();
+  if (abans) $('#overlay .pane').scrollTop = scroll;
   if (pag.sel === 'Altre') $('#cust').focus();
   if (pen && !pag.qui) $('#pq').focus();
 }
@@ -529,9 +549,10 @@ function actualitzaCanvi() {
     $('#okbtn').disabled = pag.qui.trim().length < 2;
     return;
   }
-  if (g == null) h = `<div class="change"><span class="muted">Tria amb què paga per veure el canvi</span></div>`;
-  else if (g < t) h = `<div class="change bad"><div class="micro">Falten</div><b class="num">${eur(t - g)}</b></div>`;
-  else h = `<div class="change good"><div class="micro">${g === t ? 'Import just' : 'Has de tornar'}</div><b class="num">${eur(g - t)}</b></div>`;
+  const donat = pag.sel === 'Diners' ? `<div class="muted num" style="float:right">Ha donat ${eur(g)}</div>` : '';
+  if (g == null) h = `<div class="change"><span class="muted">Toca els bitllets i les monedes que et dona per veure el canvi</span></div>`;
+  else if (g < t) h = `<div class="change bad">${donat}<div class="micro">Falten</div><b class="num">${eur(t - g)}</b></div>`;
+  else h = `<div class="change good">${donat}<div class="micro">${g === t ? 'Import just' : 'Has de tornar'}</div><b class="num">${eur(g - t)}</b></div>`;
   $('#chg').innerHTML = h;
   $('#okbtn').disabled = g == null || g < t;
 }
@@ -796,7 +817,8 @@ function vResum(M) {
   h += vPendents(M);
   if (M.fora) h += vFora(M);
 
-  if (admin) {
+  // Benefici i liquidacions: l'administració sempre; els altres, quan ja s'ha comptat la caixa (llavors el servidor envia els costos)
+  if (admin || M.d.costos) {
     const ingres = suma(M.productes.map(p => p.ingres));
     const ambCost = M.productes.filter(p => p.venuts && p.cost != null);
     const falten = M.productes.filter(p => p.venuts && p.cost == null).length;
@@ -809,8 +831,10 @@ function vResum(M) {
       <div class="label">Liquidacions</div><div class="panel">
       ${liquidacions(M).map(l => `<div class="r"><span>${esc(l.nom)} · a pagar</span><span class="v num">${eur(l.pagar)}${l.faltenCost ? ' *' : ''}</span></div>
         ${l.retorna ? `<div class="r"><span>${esc(l.nom)} · a tornar</span><span class="v num">${l.tornar} unitats</span></div>` : ''}`).join('')}</div>
-      ${M.foraUnitats ? `<p class="foot-note">Mentre ${esc(M.fora)} tingui productes a fora, les liquidacions no són definitives.</p>` : ''}
-      <div class="btns"><button class="btn sec" onclick="descarrega()">Descarregar en Excel</button></div>`;
+      ${M.foraUnitats ? `<p class="foot-note">Mentre ${esc(M.fora)} tingui productes a fora, les liquidacions no són definitives.</p>` : ''}`;
+  }
+  if (admin) {
+    h += `<div class="btns"><button class="btn sec" onclick="descarrega()">Descarregar en Excel</button></div>`;
     const obertes = !!M.d.paradeta.reserves, enllac = urlReserves();
     const nRec = M.reserves.filter(r => r.estat === 'recollida').length, nAnul = M.reserves.filter(r => r.estat === 'anullada').length;
     h += `<div class="label">Reserves pel web</div><div class="panel">
@@ -860,7 +884,7 @@ async function provaAdmin() {
 }
 function surtAdmin() {
   S.admin = null; LS.del('admin');
-  if (S.dades) { S.dades.admin = false; S.dades.productes.forEach(p => delete p.cost); delete S.dades.proveidors; }
+  if (S.dades) { S.dades.admin = false; S.dades.costos = false; S.dades.productes.forEach(p => delete p.cost); delete S.dades.proveidors; }
   render(); sincronitza();
 }
 

@@ -172,7 +172,7 @@ var Nucli = (function () {
     }
   }
 
-  function productesDe(m, nom, admin, nomesLectura) {
+  function productesDe(m, nom, ambCost, nomesLectura) {
     var prov = proveidors(m), prods = [];
     m.llegir(FULLS.productes).forEach(function (f, i) {
       if (txt(f[1]) !== nom || !txt(f[2])) return;
@@ -191,7 +191,7 @@ var Nucli = (function () {
         preu: preu, inicial: Math.round(num(f[7]) || 0)
       };
       if (lliure) o.lliure = true;
-      if (admin) o.cost = cost;
+      if (ambCost) o.cost = cost;
       if (siNo(f[8])) o.amagat = true;
       prods.push(o);
     });
@@ -252,15 +252,18 @@ var Nucli = (function () {
 
   function dades(p, m, r, nl) {
     var nom = txt(p.paradeta), admin = r === 'admin';
-    var prods = productesDe(m, nom, admin, nl), movs = movimentsDe(m, nom);
+    var movs = movimentsDe(m, nom);
+    // Els costos (benefici i liquidacions) els veu l'administració, i tothom un cop s'ha comptat la caixa
+    var costos = admin || movs.some(function (x) { return x.tipus === 'recompte'; });
+    var prods = productesDe(m, nom, costos, nl);
     var llista = paradetes(m);
     var res = {
-      ok: true, admin: admin,
+      ok: true, admin: admin, costos: costos,
       paradeta: llista.filter(function (x) { return x.nom === nom; })[0] || null,
       paradetes: llista, productes: prods, moviments: movs,
       reserves: estatReserves(reservesDe(m, nom), movs), ara: new Date().toISOString()
     };
-    if (admin) {
+    if (costos) {
       var prov = proveidors(m);
       res.proveidors = Object.keys(prov).map(function (k) { return prov[k]; });
     }
