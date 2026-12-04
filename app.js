@@ -1037,39 +1037,136 @@ function creaCategoria() {
     .then(r => { if (r) { S.tab = categoria; } });
 }
 
+// ---------- Excel per guardar (administració) ----------
+// Pestanyes: Resum, Liquidacions (per proveïdor i producte), Què cal demanar, Productes, Vendes i Reserves
+const B = t => ({ t, b: true }), E = c => (c == null ? null : { e: c }), EB = c => (c == null ? null : { e: c, b: true });
+const dataHora = iso => iso ? `${new Date(iso).toLocaleDateString('ca-ES')} ${hhmm(iso)}` : '';
+const AFA_GRUP = 'De l\'AFA (sense proveïdor)';
+
+// Quan es va esgotar cada producte i en quin punt de la venda era (0 = a l'inici, 1 = al final).
+// Les estones sense vendre de més d'una hora (la nit, per exemple) no compten.
+function esgotats(M) {
+  const ok = M.vendes.filter(v => !v.anulada), ts = ok.map(v => new Date(v.ts).getTime());
+  const pos = []; let acc = 0;
+  ts.forEach((t, i) => { if (i) acc += Math.min(Math.max(t - ts[i - 1], 0), 3600e3); pos.push(acc); });
+  const o = {}, venut = {};
+  ok.forEach((v, i) => v.linies.forEach(l => {
+    const p = M.productes.find(x => x.id === l.producte);
+    if (!p || !p.inicial || o[p.id]) return;
+    venut[p.id] = (venut[p.id] || 0) + l.quantitat;
+    if (venut[p.id] >= p.inicial - p.venutsFora - p.alFora) o[p.id] = { ts: v.ts, punt: acc ? pos[i] / acc : 1 };
+  }));
+  return o;
+}
+
+// Massa pocs / Just / Bé / Massa, i quantes en demanaríem la pròxima vegada
+function valoracio(p, esg) {
+  const demanda = p.venuts + p.reservat;
+  if (esg && esg.punt < 0.75) return { v: 'Massa pocs', ordre: 0, proposta: Math.ceil(p.venuts / Math.max(esg.punt, 0.25)) };
+  if (esg) return { v: 'Just', ordre: 1, proposta: Math.ceil(demanda * 1.15) };
+  if (demanda * 2 >= p.inicial) return { v: 'Bé', ordre: 2, proposta: Math.ceil(demanda * 1.1) };
+  return { v: 'Massa', ordre: 3, proposta: demanda ? Math.ceil(demanda * 1.1) : 0 };
+}
+
+function grupsLiquidacio(M) {
+  const g = {};
+  M.productes.forEach(p => {
+    const k = p.proveidor || AFA_GRUP;
+    (g[k] || (g[k] = { nom: k, afa: !p.proveidor, retorna: p.proveidor ? (M.provs[k] ? M.provs[k].retorna : true) : false, productes: [] })).productes.push(p);
+  });
+  return Object.values(g).sort((a, b) => (a.afa - b.afa) || a.nom.localeCompare(b.nom, 'ca'));
+}
+
 function descarrega() {
   const M = model();
   if (!M) return;
-  const n = euroText;
-  const files = [['Paradeta', S.paradeta], [],
-    ['Producte', 'Categoria', 'Proveïdor', 'Preu', 'Cost', 'Inicial', 'Venut a la parada', 'Venut fora', 'Queda', 'Reservat per recollir', 'Import venut', 'Cost del venut']];
-  alfa(M.productes).forEach(p => files.push([p.nom, p.categoria, p.proveidor, p.lliure ? 'Lliure' : n(p.preu), n(p.cost), p.inicial, p.venutsParada, p.venutsFora, p.queda, p.reservat,
-    n(p.ingres), p.cost == null ? '' : n(p.venuts * p.cost)]));
-  files.push([], ['Caixa'], ['Canvi inicial', n(M.canvi), M.canviDetall || ''], ['Vendes a la parada', n(M.totalVendes)]);
-  if (M.fora) files.push([`Diners ${de(M.fora)}`, n(M.totalDiners)], [`Pendent ${de(M.fora)}`, n(M.retornat ? M.foraDeu - M.totalDiners : 0)]);
-  if (M.totalPendent) files.push(['Vendes pendents de pagar', '-' + n(M.totalPendent)]);
-  files.push(['Hi hauria d\'haver', n(M.esperat)]);
-  if (M.recompte != null) files.push(['Comptat', n(M.recompte), M.recompteDetall || '']);
-  files.push([], ['Liquidacions', 'A pagar', 'A tornar']);
-  liquidacions(M).forEach(l => files.push([l.nom, n(l.pagar) + (l.faltenCost ? ' (falten costos)' : ''), l.retorna ? l.tornar : '']));
-  const ambPendent = M.vendes.filter(v => v.pendent && !v.anulada);
-  if (ambPendent.length) {
-    files.push([], ['Pagament pendent', 'Data', 'Productes', 'Import', 'Pagat']);
-    ambPendent.forEach(v => files.push([v.pendent, `${dataCurta(v.ts)} ${hhmm(v.ts)}`, v.linies.map(l => `${l.quantitat}× ${l.nom}`).join(', '), n(v.total),
-      v.cobrada ? `${dataCurta(v.cobrada.ts)} ${hhmm(v.cobrada.ts)}` : 'No']));
-  }
+  const ok = M.vendes.filter(v => !v.anulada);
+  const benefici = p => p.cost == null ? null : p.ingres - p.venuts * p.cost;
+  const grups = grupsLiquidacio(M).map(g => {
+    const t = { pagar: 0, tornar: 0, ingres: 0, benefici: 0, faltenCost: 0, inicial: 0, venuts: 0, queda: 0 };
+    g.productes.forEach(p => {
+      t.inicial += p.inicial; t.venuts += p.venuts; t.queda += p.queda; t.ingres += p.ingres;
+      if (p.cost == null) { if (p.venuts) t.faltenCost++; } else { t.pagar += p.venuts * p.cost; t.benefici += benefici(p); }
+      if (g.retorna) t.tornar += Math.max(0, p.queda);
+    });
+    return Object.assign(g, { t });
+  });
+  const tot = k => suma(grups.map(g => g.t[k]));
+  const faltenCost = tot('faltenCost');
+
+  // Resum
+  const r = [[{ t: `Paradeta ${S.paradeta}`, h: true }], ['Descarregat el', dataHora(new Date().toISOString())], [],
+    [B('Vendes i benefici')],
+    ['Venut (el que s\'ha cobrat)', E(tot('ingres'))],
+    ['Cost del que s\'ha venut', E(tot('pagar'))],
+    [B('Benefici per a l\'AFA'), EB(tot('benefici'))]];
+  if (faltenCost) r.push(['Atenció', `Falta el preu de cost de ${faltenCost} producte${faltenCost > 1 ? 's' : ''} venut${faltenCost > 1 ? 's' : ''}: el benefici no és definitiu`]);
+  r.push(['Vendes', ok.length], ['Vendes anul·lades', M.vendes.length - ok.length], ['Unitats venudes', tot('venuts')], [],
+    [B('Liquidacions'), B('A pagar'), B('Unitats a tornar'), B('Venut'), B('Benefici AFA')]);
+  grups.forEach(g => r.push([g.nom, g.afa ? null : E(g.t.pagar), g.retorna ? g.t.tornar : null, E(g.t.ingres), E(g.t.benefici)]));
+  r.push([B('Total'), EB(tot('pagar')), { n: tot('tornar'), b: true }, EB(tot('ingres')), EB(tot('benefici'))], [], [B('Caixa')],
+    ['Canvi inicial', E(M.canvi), M.canviDetall || ''], ['Vendes a la parada', E(M.totalVendes)]);
+  if (M.totalPendent) r.push(['Vendes pendents de pagar', E(-M.totalPendent)]);
+  if (M.fora) r.push([`Diners ${de(M.fora)}`, E(M.totalDiners)]);
+  r.push([B('Hi hauria d\'haver'), EB(M.esperat)]);
+  if (M.recompte != null) r.push(['Comptat', E(M.recompte), M.recompteDetall || ''], ['Diferència', E(M.recompte - M.esperat)]);
+  if (M.resPendents.length) r.push([], ['Atenció', `Hi ha ${M.resPendents.length} reserves per recollir: les seves unitats compten com a «queda»`]);
+
+  // Liquidacions, per proveïdor i producte
+  const l = [[{ t: 'Liquidacions', h: true }], ['Per a cada proveïdor: què se li paga (venut × cost), què se li torna (el que queda) i què guanya l\'AFA.'], []];
+  grups.forEach(g => {
+    l.push([B(g.nom + (g.afa ? '' : g.retorna ? ' · accepta devolucions' : ' · no accepta devolucions'))],
+      ['Producte', 'Preu venda', 'Cost unitari', 'Inicial', 'Venut', 'A pagar', 'Queda', 'A tornar', 'Import venut', 'Benefici AFA'].map(B));
+    alfa(g.productes).forEach(p => l.push([p.nom, p.lliure ? 'Lliure' : E(p.preu), p.cost == null ? 'Falta' : E(p.cost), p.inicial, p.venuts,
+      g.afa ? null : (p.cost == null ? (p.venuts ? 'Falta el cost' : E(0)) : E(p.venuts * p.cost)),
+      p.queda, g.retorna ? Math.max(0, p.queda) : null, E(p.ingres), benefici(p) == null ? null : E(benefici(p))]));
+    l.push([B('Total'), null, null, { n: g.t.inicial, b: true }, { n: g.t.venuts, b: true }, g.afa ? null : EB(g.t.pagar), { n: g.t.queda, b: true },
+      g.retorna ? { n: g.t.tornar, b: true } : null, EB(g.t.ingres), EB(g.t.benefici)], []);
+  });
+
+  // Què cal demanar
+  const esg = esgotats(M);
+  const q = [[{ t: 'Què cal demanar la pròxima vegada', h: true }],
+    ['Massa pocs: es va esgotar abans de l\'últim quart de la venda. Just: es va esgotar cap al final. Bé: se\'n va vendre més de la meitat. Massa: se\'n va vendre menys de la meitat.'],
+    ['La proposta és orientativa: si es va esgotar d\'hora, el que s\'hauria pogut vendre al mateix ritme; si no, el que es va vendre més un petit marge. Les reserves per recollir compten com a venudes.'], [],
+    ['Producte', 'Proveïdor', 'Demanat', 'Venut', 'Reservat', '% venut', 'Esgotat', 'Valoració', 'Proposta'].map(B)];
+  M.productes.filter(p => p.inicial > 0)
+    .map(p => ({ p, e: esg[p.id], val: valoracio(p, esg[p.id]) }))
+    .sort((a, b) => a.val.ordre - b.val.ordre || a.p.nom.localeCompare(b.p.nom, 'ca'))
+    .forEach(({ p, e, val }) => q.push([p.nom, p.proveidor || 'AFA', p.inicial, p.venuts, p.reservat || null,
+      Math.round((p.venuts + p.reservat) * 100 / p.inicial) + ' %', e ? dataHora(e.ts) : '', val.v, val.proposta]));
+
+  // Productes
+  const pr = [['Producte', 'Categoria', 'Proveïdor', 'Preu', 'Cost', 'Inicial', 'Venut a la parada', ...(M.fora ? ['Venut fora'] : []), 'Queda', 'Reservat per recollir', 'Import venut', 'Cost del venut'].map(B)];
+  alfa(M.productes).forEach(p => pr.push([p.nom, p.categoria, p.proveidor, p.lliure ? 'Lliure' : E(p.preu), E(p.cost), p.inicial, p.venutsParada,
+    ...(M.fora ? [p.venutsFora] : []), p.queda, p.reservat || null, E(p.ingres), p.cost == null ? null : E(p.venuts * p.cost)]));
+
+  // Vendes
+  const ve = [['Núm.', 'Data', 'Hora', 'Productes', 'Unitats', 'Import', 'Reserva', 'Estat'].map(B)];
+  M.vendes.forEach((v, i) => ve.push([i + 1, new Date(v.ts).toLocaleDateString('ca-ES'), hhmm(v.ts), v.linies.map(x => `${x.quantitat}× ${x.nom}`).join(', '),
+    suma(v.linies.map(x => x.quantitat)), E(v.total), v.ref ? v.ref.slice(1) : '',
+    v.anulada ? 'Anul·lada' : v.pendent ? (v.cobrada ? `Pagada més tard per ${v.pendent} (${dataHora(v.cobrada.ts)})` : `Pendent de pagar: ${v.pendent}`) : '']));
+  ve.push([], [B('Total'), null, null, null, { n: suma(ok.map(v => suma(v.linies.map(x => x.quantitat)))), b: true }, EB(M.totalVendes)]);
+
+  const fulls = [
+    { nom: 'Resum', amples: [34, 14, 18, 14, 14], files: r },
+    { nom: 'Liquidacions', amples: [34, 11, 12, 8, 8, 13, 8, 9, 13, 13], files: l },
+    { nom: 'Què cal demanar', amples: [30, 22, 10, 8, 10, 9, 17, 12, 10], files: q },
+    { nom: 'Productes', amples: [30, 16, 22, 10, 10, 8, 10, ...(M.fora ? [10] : []), 8, 10, 13, 13], files: pr },
+    { nom: 'Vendes', amples: [6, 11, 7, 60, 8, 11, 8, 40], files: ve }
+  ];
   if (M.reserves.length) {
     const estat = { pendent: 'Per recollir', recollida: 'Recollida', anullada: 'Anul·lada' };
-    files.push([], ['Reserves', 'Nom', 'Telèfon', 'Productes', 'Import', 'Estat', 'Comentari']);
-    M.reserves.forEach(r => files.push([r.num, r.nom, r.telefon, r.linies.map(l => `${l.quantitat}× ${l.nom}`).join(', '),
-      n(suma(r.linies.map(l => l.quantitat * l.preu))), estat[r.estat], r.comentari || '']));
+    const re = [['Núm.', 'Data', 'Nom', 'Telèfon', 'Productes', 'Import', 'Estat', 'Comentari'].map(B)];
+    M.reserves.forEach(x => re.push([x.num, dataHora(x.ts), x.nom, x.telefon, x.linies.map(y => `${y.quantitat}× ${y.nom}`).join(', '),
+      E(suma(x.linies.map(y => y.quantitat * y.preu))), estat[x.estat], x.comentari || '']));
+    fulls.push({ nom: 'Reserves', amples: [6, 16, 22, 13, 50, 11, 12, 30], files: re });
   }
-  const cel = x => { const s = String(x == null ? '' : x); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const csv = '﻿' + files.map(f => f.map(cel).join(';')).join('\r\n');
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = `Paradeta ${S.paradeta}.csv`;
+  a.href = URL.createObjectURL(Excel.llibre(fulls));
+  a.download = `Paradeta ${S.paradeta}.xlsx`;
   document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
 // ---------- Engegar ----------

@@ -1,7 +1,7 @@
 // Guarda l'app al mòbil perquè s'obri sense connexió.
 // Cada cop que es publiqui una versió nova, cal canviar VERSIO.
-const VERSIO = 'paradeta-v24';
-const FITXERS = ['./', './index.html', './styles.css', './app.js', './nucli.js', './demo.js', './config.js',
+const VERSIO = 'paradeta-v25';
+const FITXERS = ['./', './index.html', './styles.css', './app.js', './nucli.js', './demo.js', './config.js', './excel.js',
   './reserves.html', './reserves.js', './logo.png', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
